@@ -1,0 +1,540 @@
+// Package cli implements the mpcm command line.
+package cli
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"github.com/spf13/cobra"
+	"io"
+	"modernc.org/sqlite"
+	"mpcm/internal/application"
+	"mpcm/internal/domain"
+	"mpcm/internal/output"
+	"mpcm/internal/repository"
+	"mpcm/internal/workspace"
+	"os"
+	"time"
+)
+
+const Version = "0.1.0-dev"
+
+// Execute 使用进程标准输入执行命令，供 mpcm 入口调用。
+func Execute(args []string, stdout, stderr io.Writer) int {
+	return ExecuteWithInput(args, os.Stdin, stdout, stderr)
+}
+
+// ExecuteWithInput 支持在同一进程内复用命令，并显式注入标准输入。
+func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var format, root, cursor string
+	var limit int
+	cmd := &cobra.Command{Use: "mpcm", Short: "Manage project context and tasks", SilenceErrors: true, SilenceUsage: true}
+	cmd.SetIn(stdin)
+	cmd.SetOut(stdout)
+	cmd.SetErr(stderr)
+	cmd.SetArgs(args)
+	cmd.PersistentFlags().StringVar(&root, "root", "", "project workspace root")
+	cmd.PersistentFlags().StringVar(&format, "format", "json", "output format: json or text")
+	cmd.PersistentFlags().IntVar(&limit, "limit", 50, "maximum page size (1-200)")
+	cmd.PersistentFlags().StringVar(&cursor, "cursor", "", "pagination cursor")
+	cmd.PersistentPreRunE = func(c *cobra.Command, args []string) error {
+		if format != "json" && format != "text" {
+			return fmt.Errorf("invalid format: %s", format)
+		}
+		if limit < 1 || limit > 200 {
+			return fmt.Errorf("limit must be between 1 and 200")
+		}
+		return nil
+	}
+	cmd.AddCommand(&cobra.Command{Use: "version", Short: "Print version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		if format == "text" {
+			_, err := fmt.Fprintln(stdout, Version)
+			return err
+		}
+		return output.Write(stdout, output.Response{OK: true, Data: map[string]string{"version": Version}})
+	}})
+	write := func(data any) error {
+		if format == "text" {
+			_, err := fmt.Fprintln(stdout, data)
+			return err
+		}
+		return output.Write(stdout, output.Response{OK: true, Data: data})
+	}
+	var file string
+	initCmd := &cobra.Command{Use: "init", Short: "Initialize a project", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		var r io.Reader
+		if file == "-" {
+			r = c.InOrStdin()
+		} else {
+			f, err := os.Open(file)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			r = f
+		}
+		b, err := io.ReadAll(io.LimitReader(r, domain.MaxInputBytes+1))
+		if err != nil {
+			return err
+		}
+		target := root
+		if target == "" {
+			target, err = os.Getwd()
+			if err != nil {
+				return err
+			}
+		}
+		p, err := application.Init(context.Background(), target, b)
+		if err != nil {
+			return err
+		}
+		return write(map[string]any{"id": p.ID})
+	}}
+	initCmd.Flags().StringVar(&file, "file", "", "project YAML file, or - for stdin")
+	_ = initCmd.MarkFlagRequired("file")
+	cmd.AddCommand(initCmd)
+	readProject := func() (domain.Project, string, error) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return domain.Project{}, "", err
+		}
+		dir, err := workspace.Discover(root, cwd)
+		if err != nil {
+			return domain.Project{}, "", err
+		}
+		return application.ReadProject(context.Background(), dir)
+	}
+	project := &cobra.Command{Use: "project", Short: "Inspect project definition"}
+	project.AddCommand(&cobra.Command{Use: "info", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		p, digest, err := readProject()
+		if err != nil {
+			return err
+		}
+		return write(map[string]any{"id": p.ID, "name": p.Name, "objective": p.Objective, "technology": p.Technology, "constraints": p.Constraints, "hash": digest})
+	}})
+	var updateFile, expectedHash string
+	update := &cobra.Command{Use: "update", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		var reader io.Reader
+		if updateFile == "-" {
+			reader = c.InOrStdin()
+		} else {
+			f, err := os.Open(updateFile)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			reader = f
+		}
+		data, err := io.ReadAll(io.LimitReader(reader, domain.MaxInputBytes+1))
+		if err != nil {
+			return err
+		}
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		dir, err := workspace.Discover(root, cwd)
+		if err != nil {
+			return err
+		}
+		p, err := application.UpdateProject(context.Background(), dir, data, expectedHash)
+		if err != nil {
+			return err
+		}
+		return write(map[string]any{"id": p.ID, "hash": application.ProjectHash(data)})
+	}}
+	update.Flags().StringVar(&updateFile, "file", "", "project YAML file")
+	update.Flags().StringVar(&expectedHash, "expected-hash", "", "current project hash")
+	_ = update.MarkFlagRequired("file")
+	_ = update.MarkFlagRequired("expected-hash")
+	project.AddCommand(update)
+	cmd.AddCommand(project)
+	module := &cobra.Command{Use: "module", Short: "Inspect modules"}
+	module.AddCommand(&cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		p, _, err := readProject()
+		if err != nil {
+			return err
+		}
+		return write(map[string]any{"items": p.Modules})
+	}})
+	var designFile, tasksFile string
+	importCmd := &cobra.Command{Use: "import MODULE", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		if designFile == "-" && tasksFile == "-" {
+			return fmt.Errorf("only one input may use stdin")
+		}
+		read := func(path string) ([]byte, error) {
+			var r io.Reader
+			if path == "-" {
+				r = c.InOrStdin()
+			} else {
+				f, err := os.Open(path)
+				if err != nil {
+					return nil, err
+				}
+				defer f.Close()
+				r = f
+			}
+			return io.ReadAll(io.LimitReader(r, domain.MaxInputBytes+1))
+		}
+		design, err := read(designFile)
+		if err != nil {
+			return err
+		}
+		tasks, err := read(tasksFile)
+		if err != nil {
+			return err
+		}
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		dir, err := workspace.Discover(root, cwd)
+		if err != nil {
+			return err
+		}
+		if err = application.ImportModule(context.Background(), dir, args[0], design, tasks); err != nil {
+			return err
+		}
+		return write(map[string]string{"module": args[0]})
+	}}
+	importCmd.Flags().StringVar(&designFile, "design", "", "design markdown")
+	importCmd.Flags().StringVar(&tasksFile, "tasks", "", "task YAML")
+	_ = importCmd.MarkFlagRequired("design")
+	_ = importCmd.MarkFlagRequired("tasks")
+	module.AddCommand(importCmd)
+	var section string
+	var sections, full bool
+	designCmd := &cobra.Command{Use: "design MODULE", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		dir, err := workspace.Discover(root, cwd)
+		if err != nil {
+			return err
+		}
+		result, err := application.ReadDesign(context.Background(), dir, args[0], section, sections, full)
+		if err != nil {
+			return err
+		}
+		return write(result)
+	}}
+	designCmd.Flags().StringVar(&section, "section", "", "section ID")
+	designCmd.Flags().BoolVar(&sections, "sections", false, "list sections")
+	designCmd.Flags().BoolVar(&full, "full", false, "read complete design")
+	module.AddCommand(designCmd)
+	var replaceDesign, replaceTasks, designHash, tasksHash string
+	replaceCmd := &cobra.Command{Use: "replace-design MODULE", Short: "Replace a module design and task references", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		if replaceDesign == "-" && replaceTasks == "-" {
+			return fmt.Errorf("only one input may use stdin")
+		}
+		read := func(path string) ([]byte, error) {
+			var r io.Reader
+			if path == "-" {
+				r = c.InOrStdin()
+			} else {
+				f, err := os.Open(path)
+				if err != nil {
+					return nil, err
+				}
+				defer f.Close()
+				r = f
+			}
+			return io.ReadAll(io.LimitReader(r, domain.MaxInputBytes+1))
+		}
+		design, err := read(replaceDesign)
+		if err != nil {
+			return err
+		}
+		tasks, err := read(replaceTasks)
+		if err != nil {
+			return err
+		}
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		dir, err := workspace.Discover(root, cwd)
+		if err != nil {
+			return err
+		}
+		if err = application.ReplaceDesign(context.Background(), dir, args[0], design, tasks, designHash, tasksHash); err != nil {
+			return err
+		}
+		return write(map[string]string{"module": args[0]})
+	}}
+	replaceCmd.Flags().StringVar(&replaceDesign, "design", "", "new design")
+	replaceCmd.Flags().StringVar(&replaceTasks, "tasks", "", "new task definitions")
+	replaceCmd.Flags().StringVar(&designHash, "expected-design-hash", "", "current design hash")
+	replaceCmd.Flags().StringVar(&tasksHash, "expected-tasks-hash", "", "current tasks hash")
+	for _, f := range []string{"design", "tasks", "expected-design-hash", "expected-tasks-hash"} {
+		_ = replaceCmd.MarkFlagRequired(f)
+	}
+	module.AddCommand(replaceCmd)
+	cmd.AddCommand(module)
+	workspaceRoot := func() (string, error) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		return workspace.Discover(root, cwd)
+	}
+	var taskModule, taskStatus string
+	task := &cobra.Command{Use: "task", Short: "Inspect project tasks"}
+	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		page, err := application.ListTasks(context.Background(), dir, taskModule, taskStatus, limit, cursor)
+		if err != nil {
+			return err
+		}
+		return write(page)
+	}}
+	list.Flags().StringVar(&taskModule, "module", "", "module ID")
+	list.Flags().StringVar(&taskStatus, "status", "", "task status")
+	task.AddCommand(list)
+	task.AddCommand(&cobra.Command{Use: "get ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		result, err := application.GetTask(context.Background(), dir, args[0])
+		if err != nil {
+			return err
+		}
+		return write(result)
+	}})
+	var nextModule string
+	next := &cobra.Command{Use: "next", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		nextLimit := limit
+		if !c.Flags().Changed("limit") && !c.InheritedFlags().Changed("limit") {
+			nextLimit = 1
+		}
+		items, err := application.NextTasks(context.Background(), dir, nextModule, nextLimit)
+		if err != nil {
+			return err
+		}
+		return write(items)
+	}}
+	next.Flags().StringVar(&nextModule, "module", "", "module ID")
+	task.AddCommand(next)
+	var actor, reason string
+	var lease time.Duration
+	var expectedVersion int
+	claim := &cobra.Command{Use: "claim ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		change, err := application.Claim(context.Background(), dir, args[0], actor, lease)
+		if err != nil {
+			return err
+		}
+		return write(change)
+	}}
+	claim.Flags().StringVar(&actor, "actor", "", "actor ID")
+	claim.Flags().DurationVar(&lease, "lease", 30*time.Minute, "lease duration")
+	_ = claim.MarkFlagRequired("actor")
+	task.AddCommand(claim)
+	renew := &cobra.Command{Use: "renew ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		change, err := application.Renew(context.Background(), dir, args[0], actor, expectedVersion, lease)
+		if err != nil {
+			return err
+		}
+		return write(change)
+	}}
+	renew.Flags().StringVar(&actor, "actor", "", "actor ID")
+	renew.Flags().DurationVar(&lease, "lease", 30*time.Minute, "lease duration")
+	renew.Flags().IntVar(&expectedVersion, "expected-version", 0, "current version")
+	_ = renew.MarkFlagRequired("actor")
+	_ = renew.MarkFlagRequired("expected-version")
+	task.AddCommand(renew)
+	recoverCmd := &cobra.Command{Use: "recover ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		change, err := application.RecoverTask(context.Background(), dir, args[0], actor, reason)
+		if err != nil {
+			return err
+		}
+		return write(change)
+	}}
+	recoverCmd.Flags().StringVar(&actor, "actor", "", "actor ID")
+	recoverCmd.Flags().StringVar(&reason, "reason", "", "recovery reason")
+	_ = recoverCmd.MarkFlagRequired("actor")
+	_ = recoverCmd.MarkFlagRequired("reason")
+	task.AddCommand(recoverCmd)
+	var updateStatus, updateActor, updateReason, evidenceFile string
+	var updateVersion int
+	taskUpdate := &cobra.Command{Use: "update ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		var evidence []byte
+		if evidenceFile != "" {
+			var r io.Reader
+			if evidenceFile == "-" {
+				r = c.InOrStdin()
+			} else {
+				f, e := os.Open(evidenceFile)
+				if e != nil {
+					return e
+				}
+				defer f.Close()
+				r = f
+			}
+			evidence, err = io.ReadAll(io.LimitReader(r, domain.MaxInputBytes+1))
+			if err != nil {
+				return err
+			}
+		}
+		changes, err := application.UpdateTasks(context.Background(), dir, []application.UpdateRequest{{ID: args[0], Status: updateStatus, Version: updateVersion, Actor: updateActor, Reason: updateReason, Evidence: evidence}})
+		if err != nil {
+			return err
+		}
+		return write(changes[0])
+	}}
+	taskUpdate.Flags().StringVar(&updateStatus, "status", "", "new status")
+	taskUpdate.Flags().StringVar(&updateActor, "actor", "", "actor ID")
+	taskUpdate.Flags().StringVar(&updateReason, "reason", "", "transition reason")
+	taskUpdate.Flags().StringVar(&evidenceFile, "evidence-file", "", "evidence YAML")
+	taskUpdate.Flags().IntVar(&updateVersion, "expected-version", 0, "current version")
+	for _, f := range []string{"status", "actor", "expected-version"} {
+		_ = taskUpdate.MarkFlagRequired(f)
+	}
+	task.AddCommand(taskUpdate)
+	var maxTokens int
+	contextCmd := &cobra.Command{Use: "context ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		data, err := application.BuildContext(context.Background(), dir, args[0], maxTokens)
+		if err != nil {
+			return err
+		}
+		return write(data)
+	}}
+	contextCmd.Flags().IntVar(&maxTokens, "max-tokens", 6000, "UTF-8 byte proxy budget")
+	task.AddCommand(contextCmd)
+	var bulkModule, bulkPath string
+	bulk := &cobra.Command{Use: "bulk-update", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		var r io.Reader
+		if bulkPath == "-" {
+			r = c.InOrStdin()
+		} else {
+			f, err := os.Open(bulkPath)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			r = f
+		}
+		updates, err := readBulk(r, bulkModule)
+		if err != nil {
+			return err
+		}
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		changes, err := application.UpdateTasks(context.Background(), dir, updates)
+		if err != nil {
+			return err
+		}
+		return write(map[string]any{"items": changes})
+	}}
+	bulk.Flags().StringVar(&bulkModule, "module", "", "module ID")
+	bulk.Flags().StringVar(&bulkPath, "file", "", "updates YAML")
+	_ = bulk.MarkFlagRequired("module")
+	_ = bulk.MarkFlagRequired("file")
+	task.AddCommand(bulk)
+	cmd.AddCommand(task)
+	var details bool
+	statusCmd := &cobra.Command{Use: "status", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		if details {
+			page, err := application.ListTasks(context.Background(), dir, "", "", limit, cursor)
+			if err != nil {
+				return err
+			}
+			return write(page)
+		}
+		result, err := application.Status(context.Background(), dir)
+		if err != nil {
+			return err
+		}
+		return write(result)
+	}}
+	statusCmd.Flags().BoolVar(&details, "details", false, "list tasks")
+	cmd.AddCommand(statusCmd)
+	cmd.AddCommand(&cobra.Command{Use: "validate", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		dir, err := workspace.Discover(root, cwd)
+		if err != nil {
+			return err
+		}
+		if err = application.Validate(context.Background(), dir); err != nil {
+			return err
+		}
+		return write(map[string]bool{"valid": true})
+	}})
+	if err := cmd.Execute(); err != nil {
+		fmt.Fprintln(stderr, err)
+		code, exit := "INVALID_ARGUMENT", 2
+		if errors.Is(err, application.ErrStale) {
+			code, exit = "STALE_INDEX", 7
+		} else if errors.Is(err, application.ErrConflict) {
+			code, exit = "VERSION_CONFLICT", 4
+		} else if errors.Is(err, application.ErrBudget) {
+			code, exit = "CONTEXT_BUDGET_EXCEEDED", 8
+		} else if errors.Is(err, application.ErrLeaseConflict) {
+			code, exit = "LEASE_CONFLICT", 4
+		} else if errors.Is(err, application.ErrNotReady) || errors.Is(err, application.ErrInvalidTransition) {
+			code, exit = "DEPENDENCY_OR_STATE_ERROR", 5
+		} else if errors.Is(err, application.ErrExists) {
+			code, exit = "ALREADY_EXISTS", 2
+		} else if errors.Is(err, repository.ErrRecoveryRequired) {
+			code, exit = "RECOVERY_REQUIRED", 7
+		} else if errors.Is(err, os.ErrNotExist) || errors.Is(err, sql.ErrNoRows) {
+			code, exit = "NOT_FOUND", 3
+		} else {
+			var pathErr *os.PathError
+			var dbErr *sqlite.Error
+			if errors.As(err, &pathErr) || errors.As(err, &dbErr) {
+				code, exit = "IO_ERROR", 6
+			}
+		}
+		if format == "text" {
+			fmt.Fprintf(stdout, "error: %s\n", err)
+		} else {
+			var details any
+			var conflict *application.VersionConflict
+			if errors.As(err, &conflict) {
+				details = map[string]int{"currentVersion": conflict.Current}
+			}
+			_ = output.Write(stdout, output.Response{Error: &output.Error{Code: code, Message: err.Error(), Details: details}})
+		}
+		return exit
+	}
+	return 0
+}

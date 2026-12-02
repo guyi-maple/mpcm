@@ -1,0 +1,5 @@
+.project/context.db
+.project/context.db-wal
+.project/context.db-shm
+.project/locks/
+.project/handoffs/
