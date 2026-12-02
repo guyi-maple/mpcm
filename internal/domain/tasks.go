@@ -30,6 +30,28 @@ type TaskFile struct {
 	Tasks         []Task `yaml:"tasks"`
 }
 
+// TaskState is persisted together with a task definition in task-<id>.yaml.
+// Keeping state here makes a workspace copy self contained.
+type TaskState struct {
+	Status              string      `yaml:"status" json:"status"`
+	Version             int         `yaml:"version" json:"version"`
+	UpdatedAt           string      `yaml:"updatedAt" json:"updatedAt"`
+	Owner               string      `yaml:"owner,omitempty" json:"owner,omitempty"`
+	SessionID           string      `yaml:"sessionId,omitempty" json:"sessionId,omitempty"`
+	LeaseUntil          string      `yaml:"leaseUntil,omitempty" json:"leaseUntil,omitempty"`
+	Reason              string      `yaml:"reason,omitempty" json:"reason,omitempty"`
+	AcceptedContextHash string      `yaml:"acceptedContextHash,omitempty" json:"acceptedContextHash,omitempty"`
+	Evidence            interface{} `yaml:"evidence,omitempty" json:"evidence,omitempty"`
+}
+
+// StoredTask is the authoritative on-disk task record.
+type StoredTask struct {
+	SchemaVersion int    `yaml:"schemaVersion" json:"schemaVersion"`
+	ModuleID      string `yaml:"moduleId" json:"moduleId"`
+	Task          `yaml:",inline" json:",inline"`
+	State         TaskState `yaml:"state" json:"state"`
+}
+
 // ParseTasks 在建索引前验证任务定义；跨模块依赖留待导入时解析。
 func ParseTasks(data []byte) (TaskFile, error) {
 	var result TaskFile

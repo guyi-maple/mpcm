@@ -3,16 +3,13 @@ package cli
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"github.com/spf13/cobra"
 	"io"
-	"modernc.org/sqlite"
 	"mpcm/internal/application"
 	"mpcm/internal/domain"
 	"mpcm/internal/output"
-	"mpcm/internal/repository"
 	"mpcm/internal/workspace"
 	"os"
 	"time"
@@ -513,14 +510,11 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			code, exit = "DEPENDENCY_OR_STATE_ERROR", 5
 		} else if errors.Is(err, application.ErrExists) {
 			code, exit = "ALREADY_EXISTS", 2
-		} else if errors.Is(err, repository.ErrRecoveryRequired) {
-			code, exit = "RECOVERY_REQUIRED", 7
-		} else if errors.Is(err, os.ErrNotExist) || errors.Is(err, sql.ErrNoRows) {
+		} else if errors.Is(err, os.ErrNotExist) {
 			code, exit = "NOT_FOUND", 3
 		} else {
 			var pathErr *os.PathError
-			var dbErr *sqlite.Error
-			if errors.As(err, &pathErr) || errors.As(err, &dbErr) {
+			if errors.As(err, &pathErr) {
 				code, exit = "IO_ERROR", 6
 			}
 		}

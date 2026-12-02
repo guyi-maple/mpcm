@@ -3,9 +3,11 @@
 > 版本：1.0（实施基线） | 交付对象：Codex、Claude Code 等 Coding Agent
 > 本文是待实现的工程规范，不代表 CLI 已经实现或性能已经实测。
 
+> **设计变更（待实现）**：P3-01 优先采用纯文件存储。每个任务独立保存定义与运行状态，查询直接读取文件；不使用 SQLite、数据库双写或导出快照。旧工作区运行状态无需迁移。本文中历史 SQLite 实施任务仅用于说明已完成的旧实现；与本变更冲突时以纯文件设计为准。当前代码仍使用 SQLite，尚未实现本变更。
+
 ## 1. 项目目标与范围
 
-构建一个独立于具体模型和 Coding Agent 的 Skill + CLI，以确定性程序管理大型软件项目的目标、技术选型、模块设计、依赖、任务状态及跨会话交接。通过最小化工具输出、按任务加载设计章节、数据库聚合和局部修改，减少重复文档输入及人工维护成本。
+构建一个独立于具体模型和 Coding Agent 的 Skill + CLI，以确定性程序管理大型软件项目的目标、技术选型、模块设计、依赖、任务状态及跨会话交接。通过最小化工具输出、按任务加载设计章节、文件状态聚合和局部修改，减少重复文档输入及人工维护成本。
 
 必须支持：
 
@@ -22,7 +24,7 @@
 
 - Go：跨平台独立二进制，支持 Linux/macOS/Windows（amd64、arm64，Windows arm64 可作为扩展）。
 - Cobra：CLI 路由；YAML v3 兼容解析器：配置导入；Goldmark 或同等 Markdown AST 解析器：章节索引。
-- SQLite：建议使用纯 Go 驱动 modernc.org/sqlite，避免 CGO；FTS5 能力在构建测试时验证。
+- 文件存储：Markdown + YAML 为唯一持久化数据源；查询直接读取文件，不依赖 SQLite。
 - Markdown + YAML：人类可审查、Git 可合并的项目定义及状态快照。
 - Git：版本审计，CLI 默认不自动 commit、push、切换分支。
 - 依赖版本由实施 Agent 根据目标 Go 版本和兼容性锁定在 go.mod/go.sum，不要求盲目使用最新版本。
@@ -38,9 +40,9 @@ flowchart TD
     D --> E[Domain: Project / Module / Task / Design]
     D --> F[Context Builder / Dependency Resolver]
     D --> G[Repository / Workspace Lock]
-    G --> H[(SQLite)]
-    G --> I[Markdown / YAML]
-    I --> J[Git]
+    G --> I[Markdown / YAML：项目、设计和独立任务]
+    G --> L[本地任务锁与恢复日志]
+    I --> J[Git / 文件复制]
 ```
 
 ### 2.1 代码目录
@@ -52,11 +54,10 @@ mpcm/
     cli/             # 参数校验、输出、退出码
     application/     # 用例与事务边界
     domain/          # 实体、状态机、依赖规则
-    repository/      # SQLite、文件、迁移、锁
+    repository/      # 文件读写、锁与恢复
     context/         # 章节检索、预算、上下文组装
     workspace/       # 根目录发现、安全路径、初始化
     output/          # compact JSON、text、分页
-  migrations/        # 嵌入 SQL 迁移
   skill/
     SKILL.md
     scripts/         # 发布时装配二进制或启动器
@@ -79,18 +80,16 @@ mpcm/
   .project/
     project.yaml             # 项目定义，Git 跟踪
     modules/<module-id>/
-      design.md              # 设计原文，Git 跟踪
-      tasks.yaml             # 任务定义，Git 跟踪
-    state/<module-id>.yaml   # 状态快照，由 export 生成，Git 跟踪
-    decisions/               # 可选 ADR，Git 跟踪
-    context.db               # 本地 SQLite，忽略
-    context.db-wal           # 忽略
-    context.db-shm           # 忽略
-    locks/                   # 忽略
-    handoffs/                # 默认本地，按需导出
+      design.md              # 模块设计，按任务划分稳定章节
+      tasks.yaml             # 任务 ID、名称索引
+      task-<任务ID>.yaml      # 单任务定义、状态与证据
+      task-<任务ID>.lock      # 本地会话锁，不跟踪
+    decisions/               # 可选 ADR
+    locks/                   # 工作区锁，不跟踪
+    operation.json           # 未完成的多文件操作日志，不跟踪
 ```
 
-**权威数据划分**：项目、模块设计、任务定义以 YAML/Markdown 为权威；SQLite 是定义索引及本地运行状态的权威；state YAML 是显式导出的跨机器状态交换快照，不是实时双写数据库。禁止直接修改 SQLite。外部编辑定义文件后执行 `sync`；CLI 读操作发现定义哈希改变时返回 STALE_INDEX，提示同步，不能默默使用过期索引。状态修改不重写 tasks.yaml。
+**权威数据划分**：项目、设计、任务定义及运行状态均以文件为权威。查询直接读取和校验文件；每次状态变更原子写回该任务文件。任务索引不重复存储状态。新机器复制或通过 Git 获取 `.project` 中的项目定义、设计、任务索引和任务文件即可恢复状态，无需数据库、`export` 或 `sync`。锁和临时恢复日志属于本地运行数据，不能用于跨机器协调。旧工作区无需迁移历史状态；转换或重新初始化必须明确提示会重置旧状态，不能静默删除旧文件或数据库。
 
 ## 3. 数据契约
 
@@ -119,7 +118,9 @@ modules:
 
 ID 使用 `[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}`；模块 ID 在项目内唯一，任务 ID 全项目唯一。禁止路径分隔符、重复键、未知字段、缺失必填项；技术选型为字符串映射。模块依赖必须存在且形成 DAG；错误需指出循环路径。模块依赖表达架构关系，不默认阻塞整个模块的所有任务；执行顺序由任务依赖明确控制。
 
-### 3.2 模块任务定义（tasks.yaml）
+### 3.2 模块任务批量导入格式（示例输入）
+
+以下格式供模块导入使用；运行时使用第 3.4 节的任务索引和单任务文件。
 
 ```yaml
 schemaVersion: 1
@@ -170,24 +171,11 @@ priority 枚举 high/normal/low，默认 normal。新任务初始 pending；定�
 
 使用显式稳定 section ID，不依赖标题 slug；标记必须紧邻二级标题之后，模块内唯一。章节范围为标题起始至下一同级标题之前，子标题包含在其父章节内。未标记的前言可通过完整设计读取，但不纳入自动任务上下文。解析使用 AST，代码围栏中的伪标记不得识别。每章节索引记录起止字节、标题、SHA-256、估算 token；修改后重建对应模块索引。任务 designRefs 失效时阻止领取及上下文组装，不能静默忽略。
 
-### 3.4 SQLite 逻辑表
+### 3.4 单任务文件与索引
 
-| 表 | 主键 | 核心字段 |
-|---|---|---|
-| schema_migrations | version | applied_at |
-| project_meta | key | value |
-| modules | id | name, definition_hash, indexed_at |
-| module_dependencies | module_id, dependency_id | FK |
-| tasks | id | module_id, title, priority, definition_json, definition_hash |
-| task_dependencies | task_id, dependency_id | FK |
-| task_state | task_id | status, version, owner, lease_until, reason, updated_at, accepted_context_hash |
-| task_events | event_id | task_id, from_status, to_status, actor, reason, version, occurred_at |
-| design_sections | module_id, section_id | title, byte_start, byte_end, content_hash, estimated_tokens |
-| task_design_refs | task_id, module_id, section_id | resolved |
-| handoffs | task_id | content, updated_at, owner |
-| file_index | relative_path | sha256, size, indexed_at |
+`tasks.yaml` 包含 `schemaVersion: 1`、`moduleId` 和 `tasks`，其中每项只有 `id` 与 `title`。`task-<任务ID>.yaml` 包含 `schemaVersion: 1`、`moduleId`、第 3.2 节的单个任务定义及 `state`。导入时接受第 3.2 节的批量定义输入，生成索引和独立文件；它不是运行时文件格式。索引与文件的 ID、名称必须一致，任务 ID 在项目内唯一；缺失、多余或不一致应由 `validate` 报错，不自动覆盖。
 
-外键开启、WAL 模式、busy_timeout 默认 5000ms；事务内更新状态及事件；索引 tasks(module_id, priority)、task_state(status, lease_until)、依赖反向字段。所有时间使用 UTC RFC3339。暂存未解析依赖可使用独立 staging 表，正式依赖表必须满足 FK。迁移顺序执行且失败回滚；未知更高 schema 版本拒绝写入。
+`state` 至少包含 `status`、递增的 `version`、`updatedAt`，以及按状态需要保存的 `owner`、`sessionId`、`leaseUntil`、`reason`、`acceptedContextHash` 和完整验收证据。证据与状态同文件更新，确保复制后可以继续验收；事件历史及交接信息如需保留，也应明确存入受版本管理的文件。时间使用 UTC RFC3339。未知字段、重复键、非法 ID 和不完整状态拒绝读取，避免静默丢失信息。
 
 ## 4. CLI 接口契约
 
@@ -205,19 +193,20 @@ priority 枚举 high/normal/low，默认 normal。新任务初始 pending；定�
 | `mpcm task list --module workflow --status pending` | 分页查询任务摘要 |
 | `mpcm task get WF-001` | 单个任务完整定义及运行状态 |
 | `mpcm task add --module workflow --file task.yaml` | 新增单个任务，校验定义 |
-| `mpcm task update WF-001 --status review --expected-version 2 --actor agent-a` | CAS 更新任务 |
+| `mpcm task update WF-001 --status review --expected-version 2 --actor agent-a --session ID` | 校验会话锁并 CAS 更新任务 |
 | `mpcm task bulk-update --module workflow --file updates.yaml` | 批量状态变更，全成功或全回滚，每条必须带版本 |
 | `mpcm status` | 全项目聚合统计 |
 | `mpcm status --details --limit 50` | 跨模块分页任务详情 |
 | `mpcm task next --module workflow --limit 1` | 下一可执行任务，不自动领取 |
-| `mpcm task claim WF-001 --actor agent-a --lease 30m` | 原子领取并设置租约 |
-| `mpcm task renew WF-001 --actor agent-a --expected-version 3 --lease 30m` | 延续租约 |
+| `mpcm task claim WF-001 --actor agent-a --lease 30m` | 原子领取，生成并返回会话 ID |
+| `mpcm task renew WF-001 --actor agent-a --session ID --expected-version 3 --lease 30m` | 验证会话并延续租约 |
 | `mpcm task context WF-001 --max-tokens 6000` | 组装当前任务上下文 |
 | `mpcm task handoff WF-001 --file handoff.md --actor agent-a` | 保存交接 |
 | `mpcm search --query 状态机 --module workflow --limit 10` | 章节及任务关键词检索 |
 | `mpcm validate` | 检查 schema、引用、依赖、索引一致性 |
-| `mpcm export` | 将 SQLite 状态导出为分模块 YAML |
-| `mpcm sync` | 重建变化定义索引、检查或导入状态快照 |
+| `mpcm task unlock ID --actor USER --reason TEXT` | 用户确认原会话已停止后强制解除本地锁并记录原因 |
+
+状态直接保存在任务文件中，不需要 `export` 或数据库 `sync`；使用 Git 或文件复制在机器间传递，合并后运行 `mpcm validate`。
 | `mpcm stats` | CLI 本地输出量统计（估算，不是模型账单） |
 
 文件参数支持 `-` 表示 stdin；限制输入大小（默认每文件 10 MiB，可配置）。读取完整设计必须显式 `--full`；大结果需分页或明确确认扩大输出上限。版本冲突不得自动强制覆盖。
@@ -248,7 +237,7 @@ priority 枚举 high/normal/low，默认 normal。新任务初始 pending；定�
 {"ok":false,"error":{"code":"VERSION_CONFLICT","message":"Task version has changed","details":{"currentVersion":4}}}
 ```
 
-退出码：0 成功；2 参数或 schema 错误；3 对象不存在；4 版本冲突/租约冲突；5 依赖未满足/非法状态；6 I/O 或数据库错误；7 STALE_INDEX 或恢复待处理；8 CONTEXT_BUDGET_EXCEEDED。稳定错误码供 Agent 分支处理。分页按稳定键排序（模块、任务 ID），游标绑定筛选条件与数据版本；数据变化时拒绝旧游标并提示重新查询。
+退出码：0 成功；2 参数或 schema 错误；3 对象不存在；4 版本冲突/会话锁冲突；5 依赖未满足/非法状态；6 I/O 错误；7 恢复待处理；8 CONTEXT_BUDGET_EXCEEDED。稳定错误码供 Agent 分支处理。分页按稳定键排序（模块、任务 ID），游标绑定筛选条件与数据版本；数据变化时拒绝旧游标并提示重新查询。
 
 ## 5. 任务状态机与并发
 
@@ -271,11 +260,11 @@ stateDiagram-v2
 - `task update` 不能绕过 claim 进入 running；进入 review 要求 `--evidence-file`，包含测试命令、结果、验收项和相关代码版本。程序只验证证据结构，不能证明测试确实运行或通过；Skill 要求 Agent 如实执行测试。
 - 进入 completed 必须来自 review、所有验收项已通过，且依赖仍满足、当前关键设计哈希与执行时一致；否则退回检查。
 - blocked/failed/reopen 必须提供 reason。已完成任务重新打开时，若存在已领取或完成的下游任务，默认拒绝；由维护者显式处理受影响任务后再试。
-- CAS：更新语句包含 `WHERE task_id=? AND version=?`；成功后 version 加一，同时追加事件。批量更新先校验最终状态与依赖，再提交单事务。
-- claim、renew、release、提交 review 使用事务；claim 使用 `BEGIN IMMEDIATE` 或等价原子条件更新，两个进程同时领取仅一个成功。
+- CAS：持有工作区锁读取任务文件，检查期望版本和会话 ID，再原子替换文件并递增版本。批量更新先校验所有最终状态与依赖，通过恢复日志协调多文件提交。
+- claim 使用排他创建 `task-<ID>.lock`，锁中保存会话 ID；在工作区锁和恢复日志保护下更新任务文件，确保中断后可恢复。renew、release 和状态更新必须验证会话 ID。
 - 租约默认 30 分钟，最长 24 小时；过期不等于代码已停止，禁止自动启动覆盖同一工作目录。通过显式 `task recover ID --actor ... --reason ...` 在确认原 Agent 停止后回收，保留交接记录。
 - actor 是本地协作标识，不是安全认证；真正的权限由操作系统及仓库控制。
-- SQLite 锁只保证同一工作区数据库内的协作，不保证独立 Git worktree、不同机器之间互斥。第一版不承诺分布式任务锁。
+- 本地文件锁只协调共享且支持排他创建的同一文件系统；独立 Git worktree 和不同机器不共享锁，第一版不承诺分布式互斥。
 
 ### 5.1 下一任务算法
 
@@ -311,12 +300,12 @@ P1 支持 `--known-manifest <file>`，以明确的章节哈希清单为依据仅
 
 ## 7. 文件一致性、同步与安全
 
-- 定义写操作先完整解析并校验，再获取工作区排他锁；临时文件写入同一目录，fsync 后原子替换。SQLite 索引更新与文件系统无法天然组成单事务，因此使用持久化操作日志（旧/新哈希及临时路径）记录 intent、files-applied、db-applied；启动检测未完成操作并确定性恢复或报错。读操作不得访问中间状态。故障注入覆盖每个阶段。
-- `sync` 根据内容哈希增量重建索引，保留不变任务的运行状态；任务定义或关键设计发生变化时标记 affected，领取/完成前重新检查。不要自动把 completed 改成 pending；输出影响清单，维护者明确 reopen。
-- `module patch` 文件只包含目标章节正文；CLI 保留标题及稳定 ID，拒绝引入同级章节边界或重复标记。使用 expected-hash 检测并发编辑。
-- `export` 输出每任务状态、版本、最近事件标识、基础快照哈希、验收摘要等。`sync` 仅在本地未变更或双方状态相同情况下接受远端变化；双方从共同快照各自修改同一任务时报告冲突，不以时间戳或较大版本强制覆盖。无共同基线时要求人工明确选择；不丢弃本地事件。独立机器的 Git 合并不等价于实时领取协调。
-- 工作区路径规范化并检查 symlink，禁止路径穿越及写入根目录外；读入的用户指定导入文件可以在外部，但不执行其内容。避免 YAML alias 炸弹与超大输入。CLI 不执行设计文档中的 shell 命令。
-- 不将 API Key、凭据或生产秘密存入设计、交接或状态；CLI 不访问网络。已有 AGENTS.md 和 .gitignore 只提示需追加的规则，不覆盖。
+- 单文件写入：持有工作区锁，检查期望版本和内容哈希，在同目录写临时文件并 fsync，原子替换后同步目录。状态与验收证据同文件持久化。
+- 多文件写入（如导入、批量更新、领取与锁变更）：先完整校验并持有工作区锁，持久化操作意图、旧/新哈希及临时路径；中断后在任何读写前确定性完成或报告恢复冲突。测试每个中断阶段；不能把部分写入报告为成功。
+- 领取时排他创建任务锁，锁内存会话 ID；所有状态修改校验它。锁与任务状态更新通过恢复日志协调。正常完成或释放时解除锁；异常退出不自动假设会话停止。`task unlock` 仅在用户确认原会话停止后使用，记录原因。会话 ID 是协作标识，不是安全认证。
+- Git 或文件复制用于跨机器传递权威文件；锁不随之传递。两台机器独立修改同一任务时，Git 或人工比较共同基线并显式解决冲突；不得按时间或较大版本静默覆盖。复制本身不提供实时互斥。
+- `module patch` 保留稳定 ID，使用 expected-hash 检测并发编辑。设计变更不得自动改变已完成状态；完成前检查上下文哈希。
+- 工作区路径规范化并检查 symlink，禁止路径穿越；限制文件大小并拒绝恶意 YAML。CLI 不执行设计文档中的命令，不将凭据写入设计或状态，不覆盖已有 AGENTS.md 和 .gitignore。
 
 ## 8. Skill 实施文本
 
@@ -331,7 +320,7 @@ description: 管理大型软件项目目标、模块设计、依赖、任务状�
 # mpcm
 
 ## 原则
-- 使用 mpcm 管理项目知识及任务；禁止直接编辑内部数据库。
+- 使用 mpcm 管理项目知识及任务；任务文件是状态来源，使用 CLI 进行状态变更以执行版本和会话检查。
 - 默认只读摘要、当前任务及必要设计章节，不扫描全部设计或历史任务。
 - 遵守全局约束；上下文不足时按需查询，不猜测、不忽略验收标准。
 - 不重复读取当前会话已有且哈希未变的内容；新会话必须重新获取必要上下文。
@@ -351,10 +340,10 @@ description: 管理大型软件项目目标、模块设计、依赖、任务状�
 5. 如有设计变化，先说明原因与影响，经必要确认后 module patch。
 6. 通过 task update 提交 review 与验收证据；满足验收才标记 completed。
 7. 阻塞时记录原因；未完成时保存 handoff，不伪造完成状态。
-8. 结束前输出任务 ID、状态、测试结果、剩余风险；按项目协作要求 export。
+8. 结束前输出任务 ID、状态、测试结果、剩余风险；按项目协作要求通过 Git 或文件复制同步。
 
 ## 异常处理
-- STALE_INDEX: sync 后重新查询。
+- 文件冲突或格式无效：停止更新并明确报告，解决后重新查询。
 - VERSION_CONFLICT: 重新读取状态，不强制覆盖。
 - CONTEXT_BUDGET_EXCEEDED: 增加预算或逐章节读取所有必需内容。
 - 依赖未满足: 不绕过领取校验。
@@ -367,26 +356,20 @@ description: 管理大型软件项目目标、模块设计、依赖、任务状�
 
 ## 9. 分阶段实施任务
 
-每个任务必须提交代码、相关测试、运行说明；除非用户要求并行，不跨越未验收阶段。以下任务 ID 用于实现本工具自身，不是示例业务项目任务。
+以下是替代原 SQLite 路线的新计划，允许重做此前已完成的核心路径，不要求兼容旧数据。各项均为待实现；完成后须通过相应测试。P3-01 包含 F-01 至 F-06 的完整交付，不能仅凭其中某一项完成就标记完成。
 
 | ID | 依赖 | 实施内容 | 验收标准 |
 |---|---|---|---|
-| P1-01 | 无 | Go 工程、CLI 根命令、输出协议、workspace | help/version 可用；根目录发现、退出码测试通过 |
-| P1-02 | P1-01 | SQLite schema、迁移、repository、工作区锁及恢复日志 | 新建/重复打开/迁移失败回滚；故障注入恢复 |
-| P1-03 | P1-02 | project init/info/update、module list | 合法项目成功；重复初始化、循环依赖、非法 ID 拒绝 |
-| P1-04 | P1-03 | module import、任务定义解析、validate | 导入幂等；跨模块引用暂存并最终解析；保留状态 |
-| P1-05 | P1-04 | task list/get/update/bulk-update、status | 分页稳定；批量失败全回滚；全项目默认摘要 |
-| P1-06 | P1-05 | 状态机、next/claim/renew/recover、验收证据 | 依赖阻塞；CAS 冲突；并发仅一个领取成功 |
-| P2-01 | P1-04 | Markdown AST、章节索引、module design | 正确处理中文、CRLF、代码围栏、子标题 |
-| P2-02 | P2-01 | module patch、哈希及影响分析 | 只修改目标章节；旧哈希拒绝；无效引用检测 |
-| P2-03 | P1-06,P2-02 | task context、预算、contextHash | 必需内容不截断；设计变更触发复核；去重 |
-| P2-04 | P2-03 | task add、search、增量清单、stats | FTS5 或确定性关键词回退；返回有限结果；正确标记估算 |
-| P3-01 | P2-03 | handoff、export/sync、快照冲突检测 | 新机器恢复进度；冲突不丢失本地状态 |
-| P3-02 | P2-04,P3-01 | Skill 文本、模板、命令参考、doctor | 新 Agent 仅凭 Skill 可完成标准流程 |
-| P3-03 | P3-02 | 跨平台构建、CI、基准测试、发布包 | go test ./...、race 测试、平台 smoke test、文档输入基准通过 |
-| P4-01 | P3-03 | 可选远程协调服务、跨机器任务锁 | 单独设计评审后实施，不纳入首版 |
-
-P1 为基础管理 MVP；P2 为 Token 优化核心；P3 为完整可发布 Skill；P4 为未来扩展。P1 阶段的章节引用在 P2 索引完成前必须标记未验证，禁止对外宣称可完整组装上下文。可将 P2-01 提前与 P1-04 联合实现，以便 P1-06 领取校验真实可用。
+| F-01 | 无 | 定义任务索引和单任务 YAML 格式，导入时生成独立文件 | 严格校验格式、唯一 ID、索引一致性；旧工作区重置有明确提示 |
+| F-02 | F-01 | 以文件读取替换项目、模块、任务及状态查询的 SQLite 路径 | 查询、分页、依赖与聚合正确；不创建或读取数据库 |
+| F-03 | F-01 | 实现文件原子替换和多文件操作日志 | 故障注入覆盖各阶段；恢复完成或明确报告冲突，不静默丢数据 |
+| F-04 | F-02、F-03 | 实现会话锁、领取、释放及强制解锁 | 并发领取仅一人成功；错误会话不得修改；用户确认后可解锁 |
+| F-05 | F-03、F-04 | 状态变更、版本检查、验收证据和批量操作写入独立任务文件 | 版本冲突拒绝覆盖；状态与证据持久化；批量操作可恢复 |
+| F-06 | F-02、F-05 | 设计章节与任务上下文改为文件读取 | 返回总体摘要及当前和直接依赖任务的必要设计；内容去重、预算和哈希正确 |
+| F-07 | F-06 | 跨电脑恢复、并发冲突、中断恢复端到端测试 | 复制受版本管理的文件后恢复状态和证据；并发与故障场景通过 |
+| F-08 | F-07 | 更新 skill、README、安装和发布说明，移除不再使用的 SQLite 代码和依赖 | 文档与实际 CLI 一致；完整测试及平台构建通过 |
+| F-09 | F-08 | 搜索、增量上下文、统计和性能基准 | 结果有界；估算方法和实测结果可复现 |
+| F-10 | F-08 | 可选远程协调与跨机器任务锁 | 单独设计评审后实施，不纳入首版 |
 
 ## 10. 测试与交付验收
 
@@ -415,12 +398,12 @@ mpcm validate
 mpcm status
 mpcm task next --module workflow
 mpcm task claim WF-001 --actor agent-a
+# 将 claim 返回的 sessionId 设置为 SESSION_ID
 mpcm task context WF-001 --max-tokens 6000
 # 执行实际编码及测试，生成 evidence.yaml；版本由命令返回值取得
-mpcm task update WF-001 --status review --expected-version 2 --actor agent-a --evidence-file evidence.yaml
-mpcm task update WF-001 --status completed --expected-version 3 --actor agent-a
+mpcm task update WF-001 --status review --expected-version 2 --actor agent-a --session "$SESSION_ID" --evidence-file evidence.yaml
+mpcm task update WF-001 --status completed --expected-version 3 --actor agent-a --session "$SESSION_ID"
 mpcm status
-mpcm export
 ```
 
 上述版本号假定初始版本 1、claim 后 2、review 后 3，且期间无 renew；实际必须使用返回版本。测试 fixture 应确保 WF-001 的依赖已满足。验收证据 schema：`schemaVersion: 1`、`contextHash`、`codeRevision`（可用 Git HEAD 加工作区 diff 哈希）、`checks`（criterion、passed、evidence）、`tests`（command、exitCode、summary）。所有验收项必须覆盖；测试失败禁止 completed，除非任务无可执行测试且明确记录人工验收依据。证据只证明程序收到声明，不替代实际测试。
@@ -440,8 +423,8 @@ mpcm export
 
 ## 12. 决策与已知限制
 
-- Go、SQLite、Markdown/YAML、命令命名及目录为建议实施基线，并非用户已指定的不可变技术约束。
-- 采用 SQLite 本地状态 + 显式 Git 快照解决定义与运行状态分离；跨机器实时协作不是首版能力。
+- Go、Markdown/YAML、命令命名及目录为实施基线；运行状态以文件为权威。
+- 使用单任务 YAML 作为状态权威，通过 Git 或文件复制跨机器恢复；跨机器实时协作不是首版能力。
 - Token 预算为估计，不能保证模型实际计费或缓存命中；节省比例须通过基准测试验证。
 - Skill 的自动发现与执行遵循各宿主机制，不能保证所有 Coding Agent 自动遵守；可在仓库 AGENTS.md 添加简短调用入口作为补充。
 - 本文为设计文档，未编写或运行 CLI、未验证依赖库具体版本、未进行实际性能测试。

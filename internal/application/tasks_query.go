@@ -2,13 +2,13 @@ package application
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-
+	pcmcontext "mpcm/internal/context"
 	"mpcm/internal/domain"
 	"mpcm/internal/repository"
+	"sort"
 )
 
 type TaskSummary struct {
@@ -23,154 +23,13 @@ type TaskPage struct {
 	Items      []TaskSummary `json:"items"`
 	NextCursor *string       `json:"nextCursor"`
 }
-type cursorData struct {
-	Module     string `json:"m"`
-	Status     string `json:"s"`
-	LastModule string `json:"lm"`
-	LastID     string `json:"li"`
-	Revision   string `json:"r"`
-}
 type TaskDetail struct {
-	Task       domain.Task    `json:"task"`
-	Module     string         `json:"module"`
-	Status     string         `json:"status"`
-	Version    int            `json:"version"`
-	Owner      sql.NullString `json:"-"`
-	LeaseUntil sql.NullString `json:"-"`
-	Reason     sql.NullString `json:"-"`
-	State      map[string]any `json:"state"`
+	Task    domain.Task      `json:"task"`
+	Module  string           `json:"module"`
+	Status  string           `json:"status"`
+	Version int              `json:"version"`
+	State   domain.TaskState `json:"state"`
 }
-
-const readySQL = `s.status='pending' AND NOT EXISTS(SELECT 1 FROM staged_task_dependencies st JOIN tasks mt ON mt.id=st.task_id WHERE mt.module_id=t.module_id) AND NOT EXISTS(SELECT 1 FROM task_dependencies d JOIN task_state ds ON ds.task_id=d.dependency_id WHERE d.task_id=t.id AND ds.status<>'completed') AND NOT EXISTS(SELECT 1 FROM task_design_refs r WHERE r.task_id=t.id AND r.resolved=0)`
-
-// revision 绑定分页游标与定义及运行状态，变更后不接受旧游标。
-func revision(ctx context.Context, db *sql.DB) (string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT t.id,t.definition_hash,s.status,s.version,COALESCE(s.owner,''),COALESCE(s.lease_until,'') FROM tasks t JOIN task_state s ON s.task_id=t.id ORDER BY t.id`)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	var entries [][]any
-	for rows.Next() {
-		var id, h, status, owner, lease string
-		var version int
-		if err = rows.Scan(&id, &h, &status, &version, &owner, &lease); err != nil {
-			return "", err
-		}
-		entries = append(entries, []any{id, h, status, version, owner, lease})
-	}
-	if err = rows.Err(); err != nil {
-		return "", err
-	}
-	// 文件索引变化也会影响引用解析和 ready 结果。
-	files, err := db.QueryContext(ctx, `SELECT relative_path,sha256 FROM file_index ORDER BY relative_path`)
-	if err != nil {
-		return "", err
-	}
-	for files.Next() {
-		var path, digest string
-		if err = files.Scan(&path, &digest); err != nil {
-			files.Close()
-			return "", err
-		}
-		entries = append(entries, []any{path, digest})
-	}
-	err = files.Err()
-	files.Close()
-	if err != nil {
-		return "", err
-	}
-	b, err := json.Marshal(entries)
-	if err != nil {
-		return "", err
-	}
-	return hash(b), nil
-}
-
-// ListTasks 返回按模块和任务 ID 稳定排序的摘要。
-func ListTasks(ctx context.Context, root, module, status string, limit int, cursor string) (TaskPage, error) {
-	page := TaskPage{Items: []TaskSummary{}}
-	if limit < 1 || limit > 200 {
-		return page, fmt.Errorf("invalid limit")
-	}
-	s, err := repository.OpenSession(ctx, root, handlers())
-	if err != nil {
-		return page, err
-	}
-	defer s.Close()
-	if err = checkFiles(ctx, root, s.DB); err != nil {
-		return page, err
-	}
-	rev, err := revision(ctx, s.DB)
-	if err != nil {
-		return page, err
-	}
-	c := cursorData{Module: module, Status: status, Revision: rev}
-	if cursor != "" {
-		raw, e := base64.RawURLEncoding.DecodeString(cursor)
-		if e != nil || json.Unmarshal(raw, &c) != nil || c.Module != module || c.Status != status || c.Revision != rev {
-			return page, fmt.Errorf("invalid or stale cursor")
-		}
-	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT t.id,t.module_id,t.title,s.status,s.version,(`+readySQL+`) FROM tasks t JOIN task_state s ON s.task_id=t.id WHERE (?='' OR t.module_id=?) AND (?='' OR s.status=?) AND (t.module_id>? OR (t.module_id=? AND t.id>?)) ORDER BY t.module_id,t.id LIMIT ?`, module, module, status, status, c.LastModule, c.LastModule, c.LastID, limit+1)
-	if err != nil {
-		return page, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var item TaskSummary
-		if err = rows.Scan(&item.ID, &item.Module, &item.Title, &item.Status, &item.Version, &item.Ready); err != nil {
-			return page, err
-		}
-		page.Items = append(page.Items, item)
-	}
-	if err = rows.Err(); err != nil {
-		return page, err
-	}
-	if len(page.Items) > limit {
-		page.Items = page.Items[:limit]
-		last := page.Items[len(page.Items)-1]
-		c.LastModule = last.Module
-		c.LastID = last.ID
-		b, _ := json.Marshal(c)
-		v := base64.RawURLEncoding.EncodeToString(b)
-		page.NextCursor = &v
-	}
-	return page, nil
-}
-
-// GetTask 返回完整定义与当前状态，不返回其他任务或设计正文。
-func GetTask(ctx context.Context, root, id string) (TaskDetail, error) {
-	var out TaskDetail
-	s, err := repository.OpenSession(ctx, root, handlers())
-	if err != nil {
-		return out, err
-	}
-	defer s.Close()
-	if err = checkFiles(ctx, root, s.DB); err != nil {
-		return out, err
-	}
-	var raw string
-	err = s.DB.QueryRowContext(ctx, `SELECT t.definition_json,t.module_id,s.status,s.version,s.owner,s.lease_until,s.reason FROM tasks t JOIN task_state s ON s.task_id=t.id WHERE t.id=?`, id).Scan(&raw, &out.Module, &out.Status, &out.Version, &out.Owner, &out.LeaseUntil, &out.Reason)
-	if err != nil {
-		return out, err
-	}
-	if err = json.Unmarshal([]byte(raw), &out.Task); err != nil {
-		return out, err
-	}
-	out.State = map[string]any{"status": out.Status, "version": out.Version}
-	if out.Owner.Valid {
-		out.State["owner"] = out.Owner.String
-	}
-	if out.LeaseUntil.Valid {
-		out.State["leaseUntil"] = out.LeaseUntil.String
-	}
-	if out.Reason.Valid {
-		out.State["reason"] = out.Reason.String
-	}
-	return out, nil
-}
-
 type ModuleStatus struct {
 	ID        string `json:"id"`
 	Total     int    `json:"total"`
@@ -188,36 +47,161 @@ type StatusSummary struct {
 	Modules   []ModuleStatus `json:"modules"`
 }
 
-// Status 按模块及状态聚合，不展开任务定义。
-func Status(ctx context.Context, root string) (StatusSummary, error) {
-	out := StatusSummary{Modules: []ModuleStatus{}}
-	s, err := repository.OpenSession(ctx, root, handlers())
-	if err != nil {
-		return out, err
+func ready(t domain.StoredTask, all map[string]domain.StoredTask, sections map[string]bool) bool {
+	if t.State.Status != "pending" {
+		return false
+	}
+	for _, d := range t.Dependencies {
+		x, ok := all[d]
+		if !ok || x.State.Status != "completed" {
+			return false
+		}
+	}
+	for _, r := range t.DesignRefs {
+		if !sections[r.Module+"/"+r.Section] {
+			return false
+		}
+	}
+	return true
+}
+func load(root string) ([]domain.StoredTask, map[string]bool, error) {
+	all, e := repository.AllTasks(root)
+	if e != nil {
+		return nil, nil, e
+	}
+	sec := map[string]bool{}
+	p, _, e := repository.ReadProject(root)
+	if e != nil {
+		return nil, nil, e
+	}
+	for _, m := range p.Modules {
+		b, e := repository.ReadDesignFile(root, m.ID)
+		if e != nil {
+			return nil, nil, e
+		}
+		ss, e := pcmcontext.Sections(b)
+		if e != nil {
+			return nil, nil, e
+		}
+		for _, s := range ss {
+			sec[m.ID+"/"+s.ID] = true
+		}
+	}
+	return all, sec, nil
+}
+func ListTasks(ctx context.Context, root, module, status string, limit int, cursor string) (TaskPage, error) {
+	if limit < 1 || limit > 200 {
+		return TaskPage{}, fmt.Errorf("invalid limit")
+	}
+	s, e := repository.OpenFileSession(ctx, root)
+	if e != nil {
+		return TaskPage{}, e
 	}
 	defer s.Close()
-	if err = checkFiles(ctx, root, s.DB); err != nil {
-		return out, err
+	all, sec, e := load(root)
+	if e != nil {
+		return TaskPage{}, e
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT m.id,COUNT(t.id),COALESCE(SUM(s.status='completed'),0),COALESCE(SUM(`+readySQL+`),0),COALESCE(SUM(s.status='pending'),0),COALESCE(SUM(s.status='running'),0),COALESCE(SUM(s.status='review'),0),COALESCE(SUM(s.status='blocked'),0),COALESCE(SUM(s.status='failed'),0) FROM modules m LEFT JOIN tasks t ON t.module_id=m.id LEFT JOIN task_state s ON s.task_id=t.id GROUP BY m.id ORDER BY m.id`)
-	if err != nil {
-		return out, err
+	m := map[string]domain.StoredTask{}
+	for _, t := range all {
+		m[t.ID] = t
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var m ModuleStatus
-		var pending, running, review, blocked, failed int
-		if err = rows.Scan(&m.ID, &m.Total, &m.Completed, &m.Ready, &pending, &running, &review, &blocked, &failed); err != nil {
-			return out, err
+	items := []TaskSummary{}
+	for _, t := range all {
+		if (module == "" || t.ModuleID == module) && (status == "" || t.State.Status == status) {
+			items = append(items, TaskSummary{t.ID, t.ModuleID, t.Title, t.State.Status, t.State.Version, ready(t, m, sec)})
 		}
-		out.Modules = append(out.Modules, m)
-		out.Total += m.Total
-		out.Completed += m.Completed
-		out.Pending += pending
-		out.Running += running
-		out.Review += review
-		out.Blocked += blocked
-		out.Failed += failed
 	}
-	return out, rows.Err()
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Module == items[j].Module {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].Module < items[j].Module
+	})
+	start := 0
+	if cursor != "" {
+		b, x := base64.RawURLEncoding.DecodeString(cursor)
+		if x != nil {
+			return TaskPage{}, fmt.Errorf("invalid cursor")
+		}
+		var c string
+		if json.Unmarshal(b, &c) != nil {
+			return TaskPage{}, fmt.Errorf("invalid cursor")
+		}
+		for start < len(items) && items[start].Module+"/"+items[start].ID <= c {
+			start++
+		}
+	}
+	out := TaskPage{Items: items[start:]}
+	if len(out.Items) > limit {
+		out.Items = out.Items[:limit]
+		b, _ := json.Marshal(out.Items[len(out.Items)-1].Module + "/" + out.Items[len(out.Items)-1].ID)
+		v := base64.RawURLEncoding.EncodeToString(b)
+		out.NextCursor = &v
+	}
+	return out, nil
+}
+func GetTask(ctx context.Context, root, id string) (TaskDetail, error) {
+	s, e := repository.OpenFileSession(ctx, root)
+	if e != nil {
+		return TaskDetail{}, e
+	}
+	defer s.Close()
+	all, e := repository.AllTasks(root)
+	if e != nil {
+		return TaskDetail{}, e
+	}
+	for _, t := range all {
+		if t.ID == id {
+			return TaskDetail{t.Task, t.ModuleID, t.State.Status, t.State.Version, t.State}, nil
+		}
+	}
+	return TaskDetail{}, fmt.Errorf("task not found: %s", id)
+}
+func Status(ctx context.Context, root string) (StatusSummary, error) {
+	s, e := repository.OpenFileSession(ctx, root)
+	if e != nil {
+		return StatusSummary{}, e
+	}
+	defer s.Close()
+	all, sec, e := load(root)
+	if e != nil {
+		return StatusSummary{}, e
+	}
+	by := map[string]domain.StoredTask{}
+	for _, t := range all {
+		by[t.ID] = t
+	}
+	p, _, _ := repository.ReadProject(root)
+	out := StatusSummary{Modules: make([]ModuleStatus, len(p.Modules))}
+	ix := map[string]int{}
+	for i, m := range p.Modules {
+		out.Modules[i].ID = m.ID
+		ix[m.ID] = i
+	}
+	for _, t := range all {
+		out.Total++
+		x := &out.Modules[ix[t.ModuleID]]
+		x.Total++
+		if t.State.Status == "completed" {
+			out.Completed++
+			x.Completed++
+		}
+		if ready(t, by, sec) {
+			x.Ready++
+		}
+		switch t.State.Status {
+		case "pending":
+			out.Pending++
+		case "running":
+			out.Running++
+		case "review":
+			out.Review++
+		case "blocked":
+			out.Blocked++
+		case "failed":
+			out.Failed++
+		}
+	}
+	return out, nil
 }
