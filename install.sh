@@ -43,7 +43,7 @@ tar -xzf "$tmp/$archive" -C "$tmp"
 package_dir="$tmp/mpcm-${os}-${arch}"
 [ -f "$package_dir/skill/SKILL.md" ] || { echo 'Release does not contain the mpcm skill' >&2; exit 1; }
 bin_dir="$HOME/.local/bin"
-skill_dir="$HOME/.agent/skills/mpcm"
+skill_dir="$HOME/.agents/skills/mpcm"
 mkdir -p "$bin_dir" "$skill_dir"
 echo "Installing CLI commands to $bin_dir..."
 install -m 755 "$package_dir/mpcm" "$bin_dir/mpcm"

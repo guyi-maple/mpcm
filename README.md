@@ -51,7 +51,7 @@ flowchart TD
 curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/main/install.sh | sh
 ```
 
-脚本校验发布包的 SHA-256，将 `mpcm` 和 `mpcm-view` 安装到 `~/.local/bin`，并将 Release 中的 skill 安装到 `~/.agent/skills/mpcm`。请确保 `~/.local/bin` 在 `PATH` 中；skill 是否自动发现取决于所用 Agent。重新运行会更新程序并覆盖同名 skill 文件。
+脚本校验发布包的 SHA-256，将 `mpcm` 和 `mpcm-view` 安装到 `~/.local/bin`，并将 Release 中的 skill 安装到 `~/.agents/skills/mpcm`。请确保 `~/.local/bin` 在 `PATH` 中；skill 是否自动发现取决于所用 Agent。重新运行会更新程序并覆盖同名 skill 文件。
 
 卸载程序和 skill：
 
