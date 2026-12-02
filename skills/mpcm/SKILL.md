@@ -1,30 +1,35 @@
 ---
 name: mpcm
-description: Use mpcm to initialize and manage project context, module designs, and tasks for coding work.
+description: 管理软件项目目标、模块设计、依赖及任务状态，用于项目初始化、开发计划、持续编码、进度查询和设计变更。
 ---
 
 # mpcm
 
-Use `~/.local/bin/mpcm` to manage the project's `.project` workspace. Check the CLI and relevant subcommand's `--help` for supported options. Use `--root` for a workspace outside the current directory. Do not edit the SQLite database directly.
+## 原则
 
-## Initialize a project
+- 使用 mpcm 管理项目知识和任务，禁止直接编辑内部数据库。运行前检查 `~/.local/bin/mpcm` 是否可用；缺失时告知用户，不自动下载安装。
+- 默认读取摘要、当前任务和必要设计章节；遵守全局约束和验收标准。上下文不足时按需查询，不猜测。新会话重新获取必要上下文；当前会话已读取且哈希未变的内容无需重复读取。
+- CLI 默认输出 JSON；`~/.local/bin/mpcm-view` 提供人类可读输出。项目目录以外使用 `--root`；具体参数以子命令 `--help` 为准。
 
-When asked to set up project management, inspect the existing repository and the user's requirements. Determine the objective, technology, constraints, modules, and dependencies from that evidence; ask only for decisions that cannot reasonably be inferred. Do not ask the user to write YAML or Markdown. Generate the input files yourself in a temporary directory, keeping existing project files intact. If an mpcm workspace already exists, inspect it with `project info`, `module list`, and `status` instead of reinitializing it.
+## 初始化
 
-Create project YAML with `schemaVersion: 1`, `id`, `name`, `objective`, `technology` (string map), `constraints` (string list), and `modules` (each has `id`, `name`, and `dependencies` list). IDs use letters, digits, `_` or `-`, start with a letter or digit, and are at most 64 characters. Module dependencies must exist and be acyclic. Initialize with `mpcm init --file <project.yaml>`.
+1. 根据用户需求和现有仓库确定目标、技术选型、约束、模块及依赖；只对无法合理推断的关键决策提问。已有工作区先通过 `project info`、`module list` 和 `status` 了解现状，不重复初始化。
+2. AI 自行按 [定义格式](references/schemas.md) 在临时目录生成项目 YAML，通过 `mpcm init --file <文件>` 导入；不要求用户手写文件，也不覆盖现有文件。
+3. 为每个模块生成设计 Markdown 和任务 YAML，声明稳定章节 ID、验收标准和任务依赖；使用 `mpcm module import <模块ID> --design <文件> --tasks <文件>` 导入。
+4. 运行 `mpcm validate`，处理错误并报告创建结果和未解决的假设。导入后的 `.project` 定义是工作区文件；临时输入不是权威副本。
 
-For each module, write a Markdown design with stable section markers immediately after headings, for example:
+## 持续开发
 
-```markdown
-## API
-<!-- pcm:section=api -->
-Describe the API here.
-```
+1. 用 `status` 查看摘要；用户指定任务时直接使用 `task get`，否则用 `task next` 查找可执行任务，并按实际需要通过 `task claim` 领取。
+2. 使用 `task context` 和必要的 `module design` 读取约束、任务、验收标准及设计，记录返回的 `contextHash`。章节索引和上下文功能尚未完成阶段验收，检查输出是否包含所有必需信息；不足时按需读取，不假装上下文完整。
+3. 只读取相关源代码，实施任务并执行真实测试。如需改变设计，说明原因和影响，遵循用户指令和项目协作要求；当前没有 `module patch`，可按 `module replace-design --help` 使用完整设计替换及哈希检查。
+4. 使用实际返回的版本号和 actor 调用 `task update`，提交 review 时生成真实验收证据；只有验收满足时才标记 completed。证据字段见 [定义格式](references/schemas.md)，不得虚构测试结果。
+5. 阻塞时记录原因；未完成时向用户说明进度和交接信息，不伪造完成状态。结束时报告任务 ID、状态、测试结果及剩余风险。
 
-Write a task YAML file with `schemaVersion: 1`, `moduleId`, and a `tasks` list. Each task needs a globally unique `id`, `title`, `description`, `designRefs` (list of `{module, section}`), and `acceptanceCriteria` (list of strings). Include `dependencies` (task IDs) and `priority` (`high`, `normal`, or `low`) as appropriate; empty lists must be explicit where required. References must match the actual design sections and dependencies must not form cycles. Do not invent unsupported requirements or acceptance results.
+## 异常与当前限制
 
-Import each module with `mpcm module import <module-id> --design <design.md> --tasks <tasks.yaml>`, then run `mpcm validate` and resolve reported errors. Imported definitions live in `.project`; temporary input files are not the authoritative workspace. Report what was created and any unresolved assumptions.
-
-## Continue work
-
-Use `status`, `task get`, and `task next` to inspect progress, and `task claim` to claim a task when appropriate. Use `task context` and `module design` to retrieve relevant context; these capabilities are still under development, so verify that necessary information is present. Follow command help and actual returned versions when updating task status. Record real evidence for review; do not claim unperformed tests passed. Local SQLite state is not transferred by copying definitions; cross-machine state sync is not yet available. `mpcm-view` provides human-readable output.
+- `VERSION_CONFLICT`：重新读取任务状态和版本，不强制覆盖。
+- `CONTEXT_BUDGET_EXCEEDED`：增加预算或逐章节读取全部必需内容，不将不完整上下文当作完整结果。
+- 依赖未满足或设计引用失效：先解决依赖或引用，不绕过领取校验。
+- `STALE_INDEX`：停止使用过期索引并告知用户。设计中的 `sync` 尚未实现，不要调用或自行修改数据库。
+- `handoff`、`export` 和跨机器 `sync` 尚未实现；通过回复交接进度，不声称它已存入 mpcm。SQLite 本地运行状态不能通过复制定义恢复，也不提供跨机器任务锁。
