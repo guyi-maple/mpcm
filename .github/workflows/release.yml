@@ -2,7 +2,7 @@ name: Build and release
 
 on:
   push:
-    branches: [main]
+    tags: ['*']
 
 permissions:
   contents: write
@@ -30,6 +30,7 @@ jobs:
                 CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -o "dist/${dir}/${cmd}" "./cmd/${cmd}"
               done
               cp LICENSE README.md "dist/${dir}/"
+              cp -R skills/mpcm "dist/${dir}/skill"
               tar -C dist -czf "dist/${dir}.tar.gz" "$dir"
               rm -r "dist/${dir}"
             done
@@ -38,9 +39,8 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMIT_SHA: ${{ github.sha }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "build-${COMMIT_SHA}" dist/* \
-            --target "$COMMIT_SHA" \
-            --title "Build ${COMMIT_SHA:0:12}" \
+          gh release create "$RELEASE_TAG" dist/* \
+            --title "$RELEASE_TAG" \
             --generate-notes
