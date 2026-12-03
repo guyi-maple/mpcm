@@ -307,3 +307,22 @@ func Connect(ctx context.Context, root string, input io.Reader, output io.Writer
 	}
 	return nil
 }
+
+// CurrentProject 读取当前选择的远端项目，不暴露供应商响应包装。
+func CurrentProject(ctx context.Context, root string) (json.RawMessage, error) {
+	cfg, c, err := openClient(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := c.CallTool(ctx, "get_project_details_by_project_id", map[string]any{"projectID": cfg.ProjectID})
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err = structured(raw, &result); err != nil {
+		return nil, err
+	}
+	return result.Data, nil
+}

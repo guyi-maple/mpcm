@@ -191,19 +191,17 @@ go build -o mpcm.exe ./cmd/mpcm
 
 `mpcm connect file` 选择现有文件 provider；`mpcm connect ones.cn` 委托 ONES provider 检查其配置，然后保存选择。选择记录保存在当前工作区的 `.mpcm-local/provider`，目录中的忽略规则使它不随 Git 提交；没有记录时默认使用 `file`。`mpcm provider show` 显示当前选择。连接失败不会改变已有选择。
 
-首次执行 `mpcm connect ones.cn` 时使用默认 MCP 地址 `https://mcp.ones.cn/mcp`，提示输入 ONES 的 MCP 手工 token（并非 OpenAPI token），然后通过 MCP 初始化和工具列表验证连接，搜索并选择项目，并尝试匹配工作项字段；目前尚未关联或同步 ONES 迭代；设计引用和验收条件没有可靠的内置对应字段时保持未映射。token 输入不回显，保存在 `~/.mpcm/provider/ones-mcp.token`；连接配置保存在当前工作区的 `.mpcm-provider.yaml`。已有配置或 token 会复用。MCP 服务地址及手工 token 的获取方式见 ONES 个人中心与 MCP 管理入口；当前只支持手工 token，尚不支持 OAuth 浏览器授权。
+首次执行 `mpcm connect ones.cn` 时使用默认 MCP 地址 `https://mcp.ones.cn/mcp`，提示输入 ONES 的 MCP 手工 token（并非 OpenAPI token），然后通过 MCP 初始化和工具列表验证连接，搜索并选择项目，并尝试匹配工作项字段；设计引用和验收条件没有可靠的内置对应字段时保持未映射。token 输入不回显，保存在 `~/.mpcm/provider/ones-mcp.token`；连接配置保存在当前工作区的 `.mpcm-provider.yaml`。已有配置或 token 会复用。MCP 服务地址及手工 token 的获取方式见 ONES 个人中心与 MCP 管理入口；当前只支持手工 token，尚不支持 OAuth 浏览器授权。
 
 ONES 任务命令、项目选择及当前分支设计管理仍在开发中；选择 ONES 后，尚未接通的命令会报错，避免误用本地任务状态。旧的 OpenAPI 项目配置不会自动迁移；请备份旧配置后重新连接。
 
-连接后可用 `mpcm provider tools NAME --format json` 查看 ONES MCP 工具的实时参数定义，或用 `mpcm provider projects [关键词] --format json` 只读搜索项目。ONES 服务每次最多返回 50 个项目；结果过多时请增加关键词。
-
-在 ONES 模式下，可先运行 `mpcm provider projects [关键词] --format json`，再用 `mpcm provider select-project 项目ID` 选择项目；选择前会通过 MCP 验证项目可访问，项目 ID 存在当前工作区的 `.mpcm-provider.yaml`。`mpcm iteration design 迭代ID --full` 在 ONES 模式下读取当前工作区的 `.project/iterations/迭代ID/design.md`，可随当前代码分支管理。ONES 工作项可通过已接入的任务命令访问。
+连接时选择项目；重新选择项目可再次运行 `mpcm connect ones.cn`。日常任务和迭代操作通过统一业务命令完成。
 
 重新运行 `mpcm connect ones.cn` 可重新选择项目并匹配默认字段；向导未完成前不会修改已有项目配置。ONES 模式的 `mpcm iteration design` 读取当前工作区的设计文件；相应文件需要由 Git 跟踪才能随分支切换。
 
 ONES 模式下，`mpcm task get 工作项UUID` 查询工作项；章节引用来自同步后的本地任务文件，而不写入远端描述。`mpcm task refs-set 工作项UUID --file refs.json` 修改本地引用，文件格式为 `[{"iteration":"core","section":"intro"}]`；`mpcm task refs-batch --file updates.json` 支持批量本地更新，数组各项包含 `id` 和 `refs`。添加引用后，待规划的需求会按实际可执行工作流依次进入方案设计中、方案评审通过；关联已保存但状态流转失败时命令会报告失败，重新运行可继续处理。同步时也会处理已有本地引用的需求。
 
-`mpcm task claim 工作项UUID` 可领取状态为方案评审通过或待开始的任务。开发中、研发中或进行中任务默认拒绝；显式 `--force` 会将工作项负责人改为当前 ONES 用户，不创建远端租约。远端状态检查与更新不是原子锁；请求结果未知时先重新读取。ONES 不支持 `task renew`；`task transition <ID> --workflow <工作流ID>` 使用当前可执行工作流，不依赖租约。
+`mpcm task claim 工作项UUID` 可领取状态为方案评审通过或待开始的任务。开发中、研发中或进行中任务默认拒绝；显式 `--force` 会将工作项负责人改为当前 ONES 用户，不创建远端租约。远端状态检查与更新不是原子锁；请求结果未知时先重新读取。ONES 不支持 `task renew`；`task transition <ID> --status <状态>` 使用当前可执行状态流转，不依赖租约。目前远端流转到 `review` 或 `completed` 需要的任务证据尚不能验证，因此会拒绝执行。
 
 ### ONES 迭代同步
 
@@ -211,12 +209,16 @@ ONES 模式下，`mpcm task get 工作项UUID` 查询工作项；章节引用来
 
 AI 可以使用本地任务文件保存设计章节关联；将任务与设计匹配的分析由 Agent 完成。
 
-连接 ONES 后，可使用 `mpcm task list --iteration <远端迭代ID>` 查询任务，使用 `mpcm task create --iteration <远端迭代ID> --title <标题> --description <描述>` 创建顶层需求，添加 `--parent <远端任务ID>` 创建子任务。创建操作不自动重试；若结果未知，应先查询远端确认。ONES 迭代列表最多返回 50 条；ONES 任务列表支持 `--status <远端状态ID>`、`--limit` 和 `--cursor`；游标绑定结果快照，数据变化后需要重新查询。
+连接 ONES 后，可使用 `mpcm task list --iteration <远端迭代ID>` 查询任务，使用 `mpcm task create --iteration <远端迭代ID> --title <标题> --description <描述>` 创建顶层需求，添加 `--parent <远端任务ID>` 创建子任务。创建操作不自动重试；若结果未知，应先查询远端确认。ONES 迭代列表最多返回 50 条；ONES 任务列表支持 `--status <统一状态>`、`--limit` 和 `--cursor`；游标绑定结果快照，数据变化后需要重新查询。
 
 批量创建可使用 `mpcm task create-batch --iteration <远端迭代ID> --file <任务计划YAML> --receipt <回执文件>`。回执记录计划哈希、目标和已创建的工作项 ID；再次执行时必须沿用同一回执。网络异常后若回执包含 `inFlight`，需先到远端核实该任务创建结果，不能删除回执后直接重试。顶层任务创建为需求，下级任务创建为子任务。验收标准和范围写入描述，设计引用在创建前校验，保留在本地计划，不写入远端描述；当前不支持带依赖、指定负责人、非普通优先级或外部父任务的计划，会在写入前拒绝。
 
 ### 当前迭代
 
+使用 `mpcm iteration create --name <名称>` 创建迭代并自动生成 ID；远端创建还需要提供 `--start YYYY-MM-DD`，并可提供 `--end YYYY-MM-DD`。文件模式可以用 `mpcm iteration create <ID> --name <名称>` 指定 ID；不支持指定 ID 的数据源会明确报错，不会静默忽略输入。
+
 创建、导入或同步迭代成功后，CLI 会将当前迭代写入代码工作区的 `.mpcm-local/current-iteration.json`。该选择绑定当前 provider 和项目，不随共享状态同步。使用 `mpcm iteration current` 查看、`mpcm iteration use <ID>` 切换。`mpcm task list`、`task create`、`task create-batch`、`task next` 和 `task bulk-update` 在未指定 `--iteration` 时使用当前迭代；显式参数优先。文件模式下尚未设置当前迭代时，列表和下一任务保留原有的全项目查询行为。ONES 模式的当前迭代 ID 是远端 ID；切换项目后须重新选择。
 
-ONES 前置依赖应使用有方向的工作项关联字段。`mpcm task dependency-field <字段ID>` 校验并设置当前项目使用的字段，`mpcm task dependencies <任务ID>` 查询依赖；同步会将该字段的依赖写入本地任务定义，并在本地与远端均发生变更时报告冲突。ONES 的通用“关联”是双向关系，不包含前置方向，不能直接作为依赖字段。
+ONES 前置依赖应使用有方向的工作项关联字段。连接时会识别当前项目的定向前置依赖字段，`mpcm task dependencies <任务ID>` 查询依赖；同步会将该字段的依赖写入本地任务定义，并在本地与远端均发生变更时报告冲突。ONES 的通用“关联”是双向关系，不包含前置方向，不能直接作为依赖字段。
+
+项目、迭代和任务的常用查询与创建命令使用统一的 provider 业务接口和输出结构。无法从所选数据源可靠获得的字段返回 `null`；并非所有 provider 都支持所有操作，调用不支持的操作会返回错误。状态值由 provider 映射为统一状态，无法识别的状态显示为 `unknown`。

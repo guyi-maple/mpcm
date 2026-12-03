@@ -45,8 +45,8 @@ description: 管理软件项目目标、迭代设计、依赖及任务状态，�
 
 `refs-set` 和 `refs-batch` 修改本地章节引用，不修改 ONES 描述。待规划需求在关联后依次流转到方案设计中、方案评审通过；流转失败时先重新读取工作项再继续。`task claim` 仅领取方案评审通过或待开始的任务；开发中任务需显式 `--force` 才可强制领取。
 
-连接 ONES 后，日常业务操作直接使用 `mpcm iteration list`、`mpcm task list --iteration <远端迭代ID>` 和 `mpcm task create --iteration <远端迭代ID> --title <标题> --description <描述>`；下级任务额外指定 `--parent <远端任务ID>`。顶层创建为 ONES 需求，下级创建为 ONES 子任务。无需调用 provider 工具或编写脚本直接访问 MCP；创建返回结果未知时先查询，不能盲目重试。当前文件 provider 不支持 `task create`，迭代列表最多返回 50 条。
+连接 ONES 后，日常业务操作直接使用 `mpcm iteration list`、`mpcm task list --iteration <远端迭代ID>` 和 `mpcm task create --iteration <远端迭代ID> --title <标题> --description <描述>`；下级任务额外指定 `--parent <远端任务ID>`。顶层创建为 ONES 需求，下级创建为 ONES 子任务。无需调用 provider 工具或编写脚本直接访问 MCP；创建返回结果未知时先查询，不能盲目重试。迭代列表的完整性由返回的 `complete` 字段指示。
 
-批量创建远端任务时使用 `mpcm task create-batch --iteration <远端迭代ID> --file <任务计划YAML> --receipt <回执路径>`，保存并复用回执。若报创建结果未知，先查询远端核实并向用户报告，不删除或替换回执来重试。命令目前不支持计划中的任务依赖、指定负责人、非普通优先级及外部父任务。ONES 任务列表可按远端状态 ID 使用 `--status`，并通过 `--limit` 和 `--cursor` 分页。
+批量创建远端任务时使用 `mpcm task create-batch --iteration <远端迭代ID> --file <任务计划YAML> --receipt <回执路径>`，保存并复用回执。若报创建结果未知，先查询远端核实并向用户报告，不删除或替换回执来重试。命令目前不支持计划中的任务依赖、指定负责人、非普通优先级及外部父任务。ONES 任务列表可按统一状态使用 `--status`，并通过 `--limit` 和 `--cursor` 分页。
 
 创建、导入或同步迭代后，CLI 会记住当前迭代；可用 `mpcm iteration current` 查看、`mpcm iteration use <ID>` 切换。执行 `task list`、`task create` 或 `task create-batch` 可省略 `--iteration`；要操作其他迭代时显式传入。ONES 选择绑定当前项目，切换项目后需要重新选择。

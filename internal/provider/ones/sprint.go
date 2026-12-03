@@ -54,6 +54,7 @@ type SprintTask struct {
 	Description       string   `json:"field002"`
 	ParentID          string   `json:"field014"`
 	StatusID          string   `json:"field005"`
+	StatusName        string   `json:"field005.name"`
 	Dependencies      []string `json:"dependencies,omitempty" yaml:"dependencies,omitempty"`
 	DependenciesKnown bool     `json:"-" yaml:"dependenciesKnown,omitempty"`
 }
@@ -80,7 +81,7 @@ func SprintTasks(ctx context.Context, root, sprintID string) ([]SprintTask, erro
 	seen := map[string]bool{}
 	cursor := ""
 	for {
-		fields := "uuid, field001, field002, field014, field005"
+		fields := "uuid, field001, field002, field014, field005, field005.name"
 		if cfg.Fields.Dependencies != "" {
 			fields += ", " + cfg.Fields.Dependencies
 		}
@@ -110,9 +111,32 @@ func SprintTasks(ctx context.Context, root, sprintID string) ([]SprintTask, erro
 		for _, row := range envelope.Data.Data {
 			var item SprintTask
 			var values map[string]json.RawMessage
-			if row.Type != "item" || json.Unmarshal(row.Item, &item) != nil || json.Unmarshal(row.Item, &values) != nil || !issueIDPattern.MatchString(item.ID) || item.Title == "" {
-				return nil, fmt.Errorf("invalid ONES task response")
+			if row.Type != "item" || json.Unmarshal(row.Item, &values) != nil {
+				return nil, fmt.Errorf("invalid task response")
 			}
+			// ONES 将同时选择的状态 ID 和名称合并为对象。
+			status := values["field005"]
+			delete(values, "field005")
+			clean, e := json.Marshal(values)
+			if e != nil {
+				return nil, e
+			}
+			if e = json.Unmarshal(clean, &item); e != nil || !issueIDPattern.MatchString(item.ID) || item.Title == "" {
+				return nil, fmt.Errorf("invalid task response")
+			}
+			if len(status) > 0 && string(status) != "null" {
+				var obj struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				}
+				if e = json.Unmarshal(status, &obj); e == nil {
+					item.StatusID = obj.ID
+					item.StatusName = obj.Name
+				} else if e = json.Unmarshal(status, &item.StatusID); e != nil {
+					return nil, fmt.Errorf("invalid task status")
+				}
+			}
+
 			if cfg.Fields.Dependencies != "" {
 				value, ok := values[cfg.Fields.Dependencies]
 				if !ok {
@@ -163,4 +187,30 @@ func ListSprints(ctx context.Context, root string) (json.RawMessage, error) {
 		return nil, fmt.Errorf("invalid iteration list response")
 	}
 	return response.Data.List, nil
+}
+
+// NormalizedStatus 将远端状态映射为通用状态，不暴露供应商状态 ID。
+func NormalizedStatus(name string) string {
+	switch name {
+	case "方案评审通过", "待开始", "未开始", "待处理", "未进行":
+		return "pending"
+	case "开发中", "进行中", "正在开发中", "研发中":
+		return "running"
+	case "开发完成", "研发完成", "已完成", "完成":
+		return "completed"
+	case "待评审", "评审中", "待审核", "审核中":
+		return "review"
+	case "已阻塞", "阻塞中":
+		return "blocked"
+	case "失败":
+		return "failed"
+	case "待规划":
+		return "planning"
+	case "方案设计中":
+		return "design"
+	case "已关闭", "关闭":
+		return "closed"
+	default:
+		return "unknown"
+	}
 }

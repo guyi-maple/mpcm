@@ -52,7 +52,7 @@ func ClaimByStatus(ctx context.Context, root, id, workflow string, force bool) (
 		return StatusClaim{ID: id, Status: state, Forced: true}, nil
 	}
 	if state != "方案评审通过" && state != "待开始" {
-		return StatusClaim{}, fmt.Errorf("task status %s cannot be claimed", state)
+		return StatusClaim{}, fmt.Errorf("task status %s cannot be claimed", NormalizedStatus(state))
 	}
 	raw, err := c.CallTool(ctx, "get_issue_executable_workflows", map[string]any{"issueID": id})
 	if err != nil {
@@ -96,7 +96,7 @@ func ClaimByStatus(ctx context.Context, root, id, workflow string, force bool) (
 			continue
 		}
 		if chosen != "" {
-			return StatusClaim{}, fmt.Errorf("multiple claim workflows; specify --workflow")
+			return StatusClaim{}, fmt.Errorf("multiple transitions match the requested status")
 		}
 		chosen = f.ID
 		target = f.End

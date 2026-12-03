@@ -308,6 +308,9 @@ func Workflows(ctx context.Context, root, id string) (json.RawMessage, error) {
 
 // ValidateDesignRefs 在远端写入前确认本地设计章节存在，防止写入悬空引用。
 func ValidateDesignRefs(root string, refs []DesignRef) error {
+	if state, err := workspace.Discover(root, root); err == nil {
+		root = state
+	}
 	cache := map[string]map[string]bool{}
 	for _, ref := range refs {
 		if !refID.MatchString(ref.Module) || !refID.MatchString(ref.Section) {

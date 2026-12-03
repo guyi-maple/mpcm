@@ -12,11 +12,9 @@ import (
 	"mpcm/internal/domain"
 	"mpcm/internal/output"
 	"mpcm/internal/provider"
-	"mpcm/internal/provider/ones"
 	"mpcm/internal/workspace"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -114,43 +112,6 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			start = parent
 		}
 	}
-	// 当前选择属于代码工作区，并与 provider 及项目绑定。
-	iterationProject := func(dir, name string) (string, error) {
-		if name == "ones.cn" {
-			cfg, err := ones.Load(dir)
-			if err != nil {
-				return "", err
-			}
-			return cfg.ProjectID, nil
-		}
-		cwd, err := os.Getwd()
-		if err != nil {
-			return "", err
-		}
-		state, err := workspace.Discover(root, cwd)
-		if err != nil {
-			return "", err
-		}
-		p, _, err := application.ReadProject(context.Background(), state)
-		if err != nil {
-			return "", err
-		}
-		return p.ID, nil
-	}
-	currentIteration := func(dir, name string) (string, error) {
-		project, err := iterationProject(dir, name)
-		if err != nil {
-			return "", err
-		}
-		current, err := workspace.GetCurrentIteration(dir, name, project)
-		if err != nil {
-			return "", err
-		}
-		return current.ID, nil
-	}
-	setIteration := func(dir, name, project, id string) error {
-		return workspace.SetCurrentIteration(dir, workspace.CurrentIteration{Provider: name, ProjectID: project, ID: id})
-	}
 	defaultLocalIteration := func() (string, error) {
 		dir, err := providerRoot()
 		if err != nil {
@@ -161,7 +122,15 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		} else if err != nil {
 			return "", err
 		}
-		return currentIteration(dir, "file")
+		service, err := provider.Open(dir)
+		if err != nil {
+			return "", err
+		}
+		selected, err := service.CurrentIteration(context.Background())
+		if err != nil {
+			return "", err
+		}
+		return selected.ID, nil
 	}
 
 	providerCmd := &cobra.Command{Use: "provider", Short: "Inspect the configured provider"}
@@ -176,112 +145,44 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		}
 		return write(map[string]string{"provider": name})
 	}})
-	providerCmd.AddCommand(&cobra.Command{Use: "tools [NAME]", Short: "Inspect ONES MCP tools and their input schemas", Args: cobra.MaximumNArgs(1), RunE: func(c *cobra.Command, args []string) error {
+	providerCmd.AddCommand(&cobra.Command{Use: "iterations [QUERY]", Short: "Search iterations", Args: cobra.MaximumNArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		items, err := provider.Tools(c.Context(), dir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if len(args) == 0 {
-			return write(items)
-		}
-		for _, item := range items {
-			if item.Name == args[0] {
-				return write(item)
-			}
-		}
-		return fmt.Errorf("MCP tool %q not found", args[0])
-	}})
-	providerCmd.AddCommand(&cobra.Command{Use: "projects [QUERY]", Short: "Search ONES projects (up to 50 results)", Args: cobra.MaximumNArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		dir, err := providerRoot()
+		page, err := service.ListIterations(c.Context())
 		if err != nil {
 			return err
 		}
-		query := ""
 		if len(args) > 0 {
-			query = args[0]
+			filtered := make([]provider.Iteration, 0, len(page.Items))
+			for _, item := range page.Items {
+				if strings.Contains(strings.ToLower(item.Name), strings.ToLower(args[0])) {
+					filtered = append(filtered, item)
+				}
+			}
+			page.Items = filtered
 		}
-		result, err := provider.SearchProjects(c.Context(), dir, query)
-		if err != nil {
-			return err
-		}
-		var value any
-		if err := json.Unmarshal(result, &value); err != nil {
-			return err
-		}
-		return write(value)
+		return write(page)
 	}})
-	providerCmd.AddCommand(&cobra.Command{Use: "iterations [QUERY]", Short: "Search iterations in the selected ONES project (up to 50 results)", Args: cobra.MaximumNArgs(1), RunE: func(c *cobra.Command, args []string) error {
+	providerCmd.AddCommand(&cobra.Command{Use: "iteration-tasks ID", Short: "List iteration tasks", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(dir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if name != "ones.cn" {
-			return fmt.Errorf("selected provider does not support iteration search")
-		}
-		query := ""
-		if len(args) != 0 {
-			query = args[0]
-		}
-		raw, err := ones.SearchSprints(c.Context(), dir, query)
+		page, err := service.ListTasks(c.Context(), args[0], "", limit, cursor)
 		if err != nil {
 			return err
 		}
-		var value any
-		if err = json.Unmarshal(raw, &value); err != nil {
-			return err
-		}
-		return write(value)
-	}})
-	providerCmd.AddCommand(&cobra.Command{Use: "iteration-tasks ID", Short: "Read all ONES iteration tasks", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		dir, err := providerRoot()
-		if err != nil {
-			return err
-		}
-		name, err := provider.Selected(dir)
-		if err != nil {
-			return err
-		}
-		if name != "ones.cn" {
-			return fmt.Errorf("ONES provider must be selected")
-		}
-		tasks, err := ones.SprintTasks(c.Context(), dir, args[0])
-		if err != nil {
-			return err
-		}
-		return write(map[string]any{"items": tasks})
-	}})
-	providerCmd.AddCommand(&cobra.Command{Use: "select-project ID", Short: "Select an ONES project for this branch", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		dir, err := providerRoot()
-		if err != nil {
-			return err
-		}
-		if err := provider.SelectProject(c.Context(), dir, args[0]); err != nil {
-			return err
-		}
-		return write(map[string]string{"projectID": args[0]})
-	}})
-	providerCmd.AddCommand(&cobra.Command{Use: "fields PROJECT-ID", Short: "Inspect ONES project fields", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		dir, err := providerRoot()
-		if err != nil {
-			return err
-		}
-		data, err := provider.ProjectFields(c.Context(), dir, args[0])
-		if err != nil {
-			return err
-		}
-		var result any
-		if err = json.Unmarshal(data, &result); err != nil {
-			return err
-		}
-		return write(result)
+		return write(page)
 	}})
 
 	cmd.AddCommand(providerCmd)
@@ -308,12 +209,8 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(dir)
-		if err != nil {
+		if err = provider.CheckCommand(dir, c.CommandPath()); err != nil {
 			return err
-		}
-		if name == "ones.cn" && c.CommandPath() != "mpcm iteration list" && c.CommandPath() != "mpcm iteration use" && c.CommandPath() != "mpcm iteration current" && c.CommandPath() != "mpcm iteration create" && c.CommandPath() != "mpcm task list" && c.CommandPath() != "mpcm task dependency-field" && c.CommandPath() != "mpcm task dependencies" && c.CommandPath() != "mpcm task dependency-add" && c.CommandPath() != "mpcm task create" && c.CommandPath() != "mpcm task create-batch" && c.CommandPath() != "mpcm iteration design" && c.CommandPath() != "mpcm iteration bind" && c.CommandPath() != "mpcm iteration sync" && c.CommandPath() != "mpcm iteration apply-plan" && c.CommandPath() != "mpcm iteration hashes" && c.CommandPath() != "mpcm task get" && c.CommandPath() != "mpcm task workflows" && c.CommandPath() != "mpcm task context" && c.CommandPath() != "mpcm task refs-set" && c.CommandPath() != "mpcm task refs-batch" && c.CommandPath() != "mpcm task renew" && c.CommandPath() != "mpcm task transition" && c.CommandPath() != "mpcm task claim" {
-			return fmt.Errorf("ONES provider is not yet connected to command %s; refusing to use local task state", c.CommandPath())
 		}
 		return nil
 	}
@@ -443,33 +340,39 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 				return err
 			}
 		}
-		p, err := application.Init(context.Background(), target, b)
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		return write(map[string]any{"id": p.ID})
+		service, err := provider.Open(dir)
+		if err != nil {
+			return err
+		}
+		result, err := service.Initialize(c.Context(), target, b)
+		if err != nil {
+			return err
+		}
+		return write(result)
 	}}
 	initCmd.Flags().StringVar(&file, "file", "", "project YAML file, or - for stdin")
 	_ = initCmd.MarkFlagRequired("file")
 	cmd.AddCommand(initCmd)
-	readProject := func() (domain.Project, string, error) {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return domain.Project{}, "", err
-		}
-		dir, err := workspace.Discover(root, cwd)
-		if err != nil {
-			return domain.Project{}, "", err
-		}
-		return application.ReadProject(context.Background(), dir)
-	}
+
 	project := &cobra.Command{Use: "project", Short: "Inspect project definition"}
 	project.AddCommand(&cobra.Command{Use: "info", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
-		p, digest, err := readProject()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		return write(map[string]any{"id": p.ID, "name": p.Name, "objective": p.Objective, "technology": p.Technology, "constraints": p.Constraints, "hash": digest})
+		service, err := provider.Open(dir)
+		if err != nil {
+			return err
+		}
+		value, err := service.ProjectInfo(c.Context())
+		if err != nil {
+			return err
+		}
+		return write(value)
 	}})
 	var updateFile, expectedHash string
 	update := &cobra.Command{Use: "update", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
@@ -488,19 +391,19 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err != nil {
 			return err
 		}
-		cwd, err := os.Getwd()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		dir, err := workspace.Discover(root, cwd)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		p, err := application.UpdateProject(context.Background(), dir, data, expectedHash)
+		result, err := service.UpdateProject(c.Context(), data, expectedHash)
 		if err != nil {
 			return err
 		}
-		return write(map[string]any{"id": p.ID, "hash": application.ProjectHash(data)})
+		return write(result)
 	}}
 	update.Flags().StringVar(&updateFile, "file", "", "project YAML file")
 	update.Flags().StringVar(&expectedHash, "expected-hash", "", "current project hash")
@@ -514,88 +417,45 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(dir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if name == "ones.cn" {
-			items, err := ones.ListSprints(c.Context(), dir)
-			if err != nil {
-				return err
-			}
-			return write(map[string]any{"items": items, "maxResults": 50})
-		}
-
-		p, _, err := readProject()
+		page, err := service.ListIterations(c.Context())
 		if err != nil {
 			return err
 		}
-		return write(map[string]any{"items": p.Modules})
+		return write(page)
 	}})
 	module.AddCommand(&cobra.Command{Use: "current", Short: "Show the current iteration", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
 		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(dir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		project, err := iterationProject(dir, name)
+		value, err := service.CurrentIteration(c.Context())
 		if err != nil {
 			return err
 		}
-		selected, err := workspace.GetCurrentIteration(dir, name, project)
-		if err != nil {
-			return err
-		}
-		return write(selected)
+		return write(value)
 	}})
 	module.AddCommand(&cobra.Command{Use: "use ID", Short: "Select the current iteration", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(dir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		project, err := iterationProject(dir, name)
+		value, err := service.UseIteration(c.Context(), args[0])
 		if err != nil {
 			return err
 		}
-		if name == "ones.cn" {
-			if _, err = ones.SprintDetails(c.Context(), dir, args[0]); err != nil {
-				return err
-			}
-		} else {
-			cwd, e := os.Getwd()
-			if e != nil {
-				return e
-			}
-			state, e := workspace.Discover(root, cwd)
-			if e != nil {
-				return e
-			}
-			p, _, e := application.ReadProject(c.Context(), state)
-			if e != nil {
-				return e
-			}
-			found := false
-			for _, item := range p.Modules {
-				if item.ID == args[0] {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return fmt.Errorf("iteration not found: %s", args[0])
-			}
-		}
-		if err = setIteration(dir, name, project, args[0]); err != nil {
-			return err
-		}
-		return write(workspace.CurrentIteration{Provider: name, ProjectID: project, ID: args[0]})
+		return write(value)
 	}})
 	var designFile, tasksFile string
 	importCmd := &cobra.Command{Use: "import ITERATION", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
@@ -624,33 +484,19 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err != nil {
 			return err
 		}
-		cwd, err := os.Getwd()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		dir, err := workspace.Discover(root, cwd)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if err = application.ImportModule(context.Background(), dir, args[0], design, tasks); err != nil {
-			return err
-		}
-		providerDir, err := providerRoot()
+		value, err := service.ImportIteration(c.Context(), args[0], design, tasks)
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(providerDir)
-		if err != nil {
-			return err
-		}
-		project, err := iterationProject(providerDir, name)
-		if err != nil {
-			return err
-		}
-		if err = setIteration(providerDir, name, project, args[0]); err != nil {
-			return fmt.Errorf("iteration imported but current selection failed: %w", err)
-		}
-		return write(map[string]string{"iteration": args[0]})
+		return write(value)
 	}}
 	importCmd.Flags().StringVar(&designFile, "design", "", "design markdown")
 	importCmd.Flags().StringVar(&tasksFile, "tasks", "", "task YAML")
@@ -660,30 +506,15 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	var section string
 	var sections, full bool
 	designCmd := &cobra.Command{Use: "design ITERATION", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		cwd, err := os.Getwd()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		providerDir, err := providerRoot()
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(providerDir)
-		if err != nil {
-			return err
-		}
-		dir := providerDir
-		if name == "ones.cn" {
-			if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`).MatchString(args[0]) {
-				return fmt.Errorf("invalid iteration ID")
-			}
-		} else {
-			dir, err = workspace.Discover(root, cwd)
-		}
-		if err != nil {
-			return err
-		}
-		result, err := application.ReadDesign(context.Background(), dir, args[0], section, sections, full)
+		result, err := service.ReadDesign(c.Context(), args[0], section, sections, full)
 		if err != nil {
 			return err
 		}
@@ -694,20 +525,21 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	designCmd.Flags().BoolVar(&full, "full", false, "read complete design")
 	module.AddCommand(designCmd)
 	module.AddCommand(&cobra.Command{Use: "hashes ITERATION", Short: "Show current design and task definition hashes", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		cwd, err := os.Getwd()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		dir, err := workspace.Discover(root, cwd)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		result, err := application.ReadModuleHashes(context.Background(), dir, args[0])
+		result, err := service.Hashes(c.Context(), args[0])
 		if err != nil {
 			return err
 		}
 		return write(result)
 	}})
+
 	var replaceDesign, replaceTasks, designHash, tasksHash string
 	replaceCmd := &cobra.Command{Use: "replace-design ITERATION", Short: "Replace an iteration design and task references", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		if replaceDesign == "-" && replaceTasks == "-" {
@@ -735,15 +567,15 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err != nil {
 			return err
 		}
-		cwd, err := os.Getwd()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		dir, err := workspace.Discover(root, cwd)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if err = application.ReplaceDesign(context.Background(), dir, args[0], design, tasks, designHash, tasksHash); err != nil {
+		if err = service.ReplaceDesign(c.Context(), args[0], provider.PlanOptions{Design: design, Tasks: tasks, ExpectedDesignHash: designHash, ExpectedTasksHash: tasksHash}); err != nil {
 			return err
 		}
 		return write(map[string]string{"iteration": args[0]})
@@ -766,58 +598,16 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err != nil {
 			return err
 		}
-		cwd, err := os.Getwd()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		dir, err := workspace.Discover(root, cwd)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if err = application.ApplyIterationPlan(c.Context(), dir, args[0], design, tasks, planDesignHash, planTasksHash); err != nil {
+		if err = service.ApplyPlan(c.Context(), args[0], provider.PlanOptions{Design: design, Tasks: tasks, ExpectedDesignHash: planDesignHash, ExpectedTasksHash: planTasksHash}); err != nil {
 			return err
-		}
-		providerDir, e := providerRoot()
-		if e != nil {
-			return fmt.Errorf("plan saved but provider lookup failed: %w", e)
-		}
-		name, e := provider.Selected(providerDir)
-		if e != nil {
-			return fmt.Errorf("plan saved but provider lookup failed: %w", e)
-		}
-		if name == "ones.cn" {
-			binding, e := application.ReadIterationBinding(c.Context(), dir, args[0])
-			if e != nil && !os.IsNotExist(e) {
-				return fmt.Errorf("plan saved but iteration binding failed: %w", e)
-			}
-			if e == nil {
-				cfg, e := ones.Load(providerDir)
-				if e != nil {
-					return fmt.Errorf("plan saved but provider lookup failed: %w", e)
-				}
-				if cfg.ProjectID != binding.ProjectID {
-					return fmt.Errorf("plan saved but bound ONES project differs from selected project")
-				}
-				remote, e := ones.SprintTasks(c.Context(), providerDir, binding.IterationID)
-				if e != nil {
-					return fmt.Errorf("plan saved but remote task query failed: %w", e)
-				}
-				ids := map[string]bool{}
-				for _, item := range remote {
-					ids[item.ID] = true
-				}
-				plan, e := domain.ParseTasks(tasks)
-				if e != nil {
-					return e
-				}
-				for _, task := range plan.Tasks {
-					if ids[task.ID] && len(task.DesignRefs) > 0 {
-						if e = ones.AdvanceRequirement(c.Context(), providerDir, task.ID); e != nil {
-							return fmt.Errorf("plan saved but ONES planning transition failed for %s: %w", task.ID, e)
-						}
-					}
-				}
-			}
 		}
 		return write(map[string]string{"iteration": args[0]})
 	}}
@@ -830,145 +620,59 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}
 	module.AddCommand(plan)
 	var iterationName, iterationStart, iterationEnd string
-	createIteration := &cobra.Command{Use: "create ID", Short: "Create an iteration", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		providerDir, err := providerRoot()
+	createIteration := &cobra.Command{Use: "create [ID]", Short: "Create an iteration", Args: cobra.MaximumNArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(providerDir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if name == "ones.cn" {
-			if iterationStart == "" {
-				return fmt.Errorf("--start is required for ONES iterations")
-			}
-			raw, err := ones.CreateSprint(c.Context(), providerDir, iterationName, iterationStart, iterationEnd)
-			if err != nil {
-				return err
-			}
-			var v struct {
-				ID string `json:"id"`
-			}
-			if err = json.Unmarshal(raw, &v); err != nil || v.ID == "" {
-				return fmt.Errorf("remote iteration created but ID missing; query before retrying")
-			}
-			project, err := iterationProject(providerDir, name)
-			if err != nil {
-				return fmt.Errorf("remote iteration %s created but current selection failed: %w", v.ID, err)
-			}
-			if err = setIteration(providerDir, name, project, v.ID); err != nil {
-				return fmt.Errorf("remote iteration %s created but current selection failed: %w", v.ID, err)
-			}
-			return write(map[string]string{"iteration": v.ID, "name": iterationName})
+		id := ""
+		if len(args) != 0 {
+			id = args[0]
 		}
-		cwd, err := os.Getwd()
+		created, err := service.CreateIteration(c.Context(), provider.CreateIterationOptions{ID: id, Name: iterationName, Start: iterationStart, End: iterationEnd})
 		if err != nil {
 			return err
 		}
-		dir, err := workspace.Discover(root, cwd)
-		if err != nil {
-			return err
-		}
-		if err = application.CreateIteration(c.Context(), dir, args[0], iterationName); err != nil {
-			return err
-		}
-		project, err := iterationProject(providerDir, name)
-		if err != nil {
-			return fmt.Errorf("iteration created but current selection failed: %w", err)
-		}
-		if err = setIteration(providerDir, name, project, args[0]); err != nil {
-			return fmt.Errorf("iteration created but current selection failed: %w", err)
-		}
-		return write(map[string]string{"iteration": args[0], "name": iterationName})
+		return write(created)
 	}}
 	createIteration.Flags().StringVar(&iterationName, "name", "", "iteration name")
 	createIteration.Flags().StringVar(&iterationStart, "start", "", "start date (YYYY-MM-DD)")
 	createIteration.Flags().StringVar(&iterationEnd, "end", "", "end date (YYYY-MM-DD)")
 	_ = createIteration.MarkFlagRequired("name")
 	module.AddCommand(createIteration)
-	module.AddCommand(&cobra.Command{Use: "bind ITERATION ONES-ITERATION-ID", Short: "Bind a local iteration to an ONES iteration", Args: cobra.ExactArgs(2), RunE: func(c *cobra.Command, args []string) error {
-		providerDir, err := providerRoot()
+	module.AddCommand(&cobra.Command{Use: "bind ITERATION LINKED-ID", Short: "Bind an iteration to a linked iteration", Args: cobra.ExactArgs(2), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(providerDir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if name != "ones.cn" {
-			return fmt.Errorf("ONES provider must be selected")
-		}
-		projectID, err := ones.SprintDetails(c.Context(), providerDir, args[1])
+		value, err := service.BindIteration(c.Context(), args[0], args[1])
 		if err != nil {
 			return err
 		}
-		cwd, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		dir, err := workspace.Discover(root, cwd)
-		if err != nil {
-			return err
-		}
-		if err = application.BindIteration(c.Context(), dir, args[0], projectID, args[1]); err != nil {
-			return err
-		}
-		return write(map[string]string{"iteration": args[0], "remoteIterationId": args[1], "projectId": projectID})
+		return write(value)
 	}})
-	module.AddCommand(&cobra.Command{Use: "sync ITERATION", Short: "Synchronize ONES iteration tasks without deleting local history", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		providerDir, err := providerRoot()
+	module.AddCommand(&cobra.Command{Use: "sync ITERATION", Short: "Synchronize iteration tasks", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(providerDir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if name != "ones.cn" {
-			return fmt.Errorf("ONES provider must be selected")
-		}
-		cwd, err := os.Getwd()
+		result, err := service.SyncIteration(c.Context(), args[0])
 		if err != nil {
 			return err
 		}
-		dir, err := workspace.Discover(root, cwd)
-		if err != nil {
-			return err
-		}
-		binding, err := application.ReadIterationBinding(c.Context(), dir, args[0])
-		if err != nil {
-			return err
-		}
-		cfg, err := ones.Load(providerDir)
-		if err != nil {
-			return err
-		}
-		if cfg.ProjectID != binding.ProjectID {
-			return fmt.Errorf("bound ONES project differs from selected project")
-		}
-		tasks, err := ones.SprintTasks(c.Context(), providerDir, binding.IterationID)
-		if err != nil {
-			return err
-		}
-		if err = application.ImportRemoteTasks(c.Context(), dir, args[0], tasks); err != nil {
-			return err
-		}
-		for _, remote := range tasks {
-			local, e := application.GetTask(c.Context(), dir, remote.ID)
-			if e != nil {
-				return fmt.Errorf("tasks synchronized but cannot read local references: %w", e)
-			}
-			if len(local.Task.DesignRefs) > 0 {
-				if e = ones.AdvanceRequirement(c.Context(), providerDir, remote.ID); e != nil {
-					return fmt.Errorf("tasks synchronized but planning transition failed for %s: %w", remote.ID, e)
-				}
-			}
-		}
-		if err = setIteration(providerDir, name, binding.ProjectID, binding.IterationID); err != nil {
-			return fmt.Errorf("synchronized but failed to save current iteration: %w", err)
-		}
-		return write(map[string]any{"iteration": args[0], "imported": len(tasks)})
+		return write(result)
 	}})
 	cmd.AddCommand(module)
 	workspaceRoot := func() (string, error) {
@@ -1005,41 +709,15 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	var taskModule, taskStatus string
 	task := &cobra.Command{Use: "task", Short: "Inspect project tasks"}
 	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
-		providerDir, err := providerRoot()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(providerDir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if taskModule == "" {
-			selected, e := currentIteration(providerDir, name)
-			if e == nil {
-				taskModule = selected
-			} else if name == "ones.cn" {
-				return e
-			} else if _, statErr := os.Lstat(filepath.Join(providerDir, ".mpcm-local", "current-iteration.json")); !os.IsNotExist(statErr) {
-				return e
-			}
-		}
-		if name == "ones.cn" {
-
-			items, err := ones.SprintTasks(c.Context(), providerDir, taskModule)
-			if err != nil {
-				return err
-			}
-			page, err := ones.PaginateTasks(items, taskModule, taskStatus, cursor, limit)
-			if err != nil {
-				return err
-			}
-			return write(page)
-		}
-		dir, err := workspaceRoot()
-		if err != nil {
-			return err
-		}
-		page, err := application.ListTasks(context.Background(), dir, taskModule, taskStatus, limit, cursor)
+		page, err := service.ListTasks(c.Context(), taskModule, taskStatus, limit, cursor)
 		if err != nil {
 			return err
 		}
@@ -1048,114 +726,75 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	list.Flags().StringVar(&taskModule, "module", "", "module ID (legacy)")
 	_ = list.Flags().MarkHidden("module")
 	list.Flags().StringVar(&taskModule, "iteration", "", "iteration ID")
-	list.Flags().StringVar(&taskStatus, "status", "", "task status (ONES status ID when connected)")
+	list.Flags().StringVar(&taskStatus, "status", "", "task status")
 	task.AddCommand(list)
-	task.AddCommand(&cobra.Command{Use: "dependency-field ID", Short: "Configure the task association field used as dependencies", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		dir, err := providerRoot()
-		if err != nil {
-			return err
-		}
-		name, err := provider.Selected(dir)
-		if err != nil {
-			return err
-		}
-		if name != "ones.cn" {
-			return fmt.Errorf("configured task association fields require ONES")
-		}
-		fieldName, err := ones.ConfigureDependencyField(c.Context(), dir, args[0])
-		if err != nil {
-			return err
-		}
-		return write(map[string]string{"fieldId": args[0], "name": fieldName})
-	}})
-	task.AddCommand(&cobra.Command{Use: "dependencies ID", Short: "Read a task's configured dependencies", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		dir, err := providerRoot()
-		if err != nil {
-			return err
-		}
-		name, err := provider.Selected(dir)
-		if err != nil {
-			return err
-		}
-		if name != "ones.cn" {
-			return fmt.Errorf("remote dependency query requires ONES")
-		}
-		ids, err := ones.ReadIssueDependencies(c.Context(), dir, args[0])
-		if err != nil {
-			return err
-		}
-		return write(map[string]any{"task": args[0], "dependencies": ids})
-	}})
 
-	var dependencyID string
-	dependencyAdd := &cobra.Command{Use: "dependency-add ID", Short: "Add a directional prerequisite", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+	task.AddCommand(&cobra.Command{Use: "dependencies ID", Short: "Read task dependencies", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(dir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if name != "ones.cn" {
-			return fmt.Errorf("dependency-add requires ONES")
-		}
-		ids, err := ones.AddIssueDependency(c.Context(), dir, args[0], dependencyID)
+		value, err := service.Dependencies(c.Context(), args[0])
 		if err != nil {
 			return err
 		}
-		return write(map[string]any{"task": args[0], "dependencies": ids})
+		return write(value)
+	}})
+	var dependencyID string
+	dependencyAdd := &cobra.Command{Use: "dependency-add ID", Short: "Add a prerequisite", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		service, err := provider.Open(dir)
+		if err != nil {
+			return err
+		}
+		value, err := service.AddDependency(c.Context(), args[0], dependencyID)
+		if err != nil {
+			return err
+		}
+		return write(value)
 	}}
 	dependencyAdd.Flags().StringVar(&dependencyID, "depends-on", "", "prerequisite task ID")
 	_ = dependencyAdd.MarkFlagRequired("depends-on")
 	task.AddCommand(dependencyAdd)
+
 	var createTitle, createDescription, createParent, createIterationID string
-	createTask := &cobra.Command{Use: "create", Short: "Create a task in the selected provider", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+	createTask := &cobra.Command{Use: "create", Short: "Create a task", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
 		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(dir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if name != "ones.cn" {
-			return fmt.Errorf("task create is not yet supported by the file provider")
-		}
-		if createIterationID == "" {
-			createIterationID, err = currentIteration(dir, name)
-			if err != nil {
-				return err
-			}
-		}
-		raw, err := ones.CreateIssue(c.Context(), dir, createIterationID, createTitle, createDescription, createParent)
+		created, err := service.CreateTask(c.Context(), provider.CreateTaskOptions{Iteration: createIterationID, Title: createTitle, Description: createDescription, ParentID: createParent})
 		if err != nil {
 			return err
 		}
-		var v any
-		if err = json.Unmarshal(raw, &v); err != nil {
-			return err
-		}
-		return write(v)
+		return write(created)
 	}}
-	createTask.Flags().StringVar(&createIterationID, "iteration", "", "remote iteration ID")
+	createTask.Flags().StringVar(&createIterationID, "iteration", "", "iteration ID")
 	createTask.Flags().StringVar(&createTitle, "title", "", "task title")
 	createTask.Flags().StringVar(&createDescription, "description", "", "task description")
 	createTask.Flags().StringVar(&createParent, "parent", "", "parent task ID")
 	_ = createTask.MarkFlagRequired("title")
 	task.AddCommand(createTask)
 	var batchPlanFile, batchReceipt, batchIteration string
-	createBatch := &cobra.Command{Use: "create-batch", Short: "Create remote tasks from a local task plan", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+	createBatch := &cobra.Command{Use: "create-batch", Short: "Create tasks from a plan", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
 		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(dir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
-		}
-		if name != "ones.cn" {
-			return fmt.Errorf("task create-batch requires a connected provider")
 		}
 		f, err := os.Open(batchPlanFile)
 		if err != nil {
@@ -1169,20 +808,14 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if len(data) > domain.MaxInputBytes {
 			return fmt.Errorf("task plan too large")
 		}
-		if batchIteration == "" {
-			batchIteration, err = currentIteration(dir, name)
-			if err != nil {
-				return err
-			}
-		}
-		result, err := ones.BatchCreateTasks(c.Context(), dir, batchIteration, batchReceipt, data)
+		result, err := service.CreateBatch(c.Context(), provider.BatchCreateOptions{Iteration: batchIteration, Plan: data, Receipt: batchReceipt})
 		if err != nil {
 			return fmt.Errorf("%w (receipt: %s)", err, batchReceipt)
 		}
 		return write(result)
 	}}
 	createBatch.Flags().StringVar(&batchPlanFile, "file", "", "task plan YAML file")
-	createBatch.Flags().StringVar(&batchIteration, "iteration", "", "remote iteration ID")
+	createBatch.Flags().StringVar(&batchIteration, "iteration", "", "iteration ID")
 	createBatch.Flags().StringVar(&batchReceipt, "receipt", "", "persistent creation receipt path")
 	for _, flag := range []string{"file", "receipt"} {
 		_ = createBatch.MarkFlagRequired(flag)
@@ -1190,87 +823,52 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	task.AddCommand(createBatch)
 
 	task.AddCommand(&cobra.Command{Use: "get ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		providerDir, err := providerRoot()
-		if err != nil {
-			return err
-		}
-		name, err := provider.Selected(providerDir)
-		if err != nil {
-			return err
-		}
-		if name == "ones.cn" {
-			item, err := provider.Issue(c.Context(), providerDir, args[0])
-			if err != nil {
-				return err
-			}
-			// ONES 描述中的历史引用不再是权威来源。
-			item.DesignRefs = nil
-			item.HasDesignRefs = false
-			if cwd, e := os.Getwd(); e == nil {
-				if state, e := workspace.Discover(root, cwd); e == nil {
-					if local, e := application.GetTask(c.Context(), state, args[0]); e == nil {
-						item.DesignRefs = []ones.DesignRef{}
-						for _, ref := range local.Task.DesignRefs {
-							item.DesignRefs = append(item.DesignRefs, ones.DesignRef{Module: ref.Module, Section: ref.Section})
-						}
-						item.HasDesignRefs = len(item.DesignRefs) > 0
-					}
-				}
-			}
-			return write(item)
-		}
-		dir, err := workspaceRoot()
-		if err != nil {
-			return err
-		}
-		result, err := application.GetTask(context.Background(), dir, args[0])
-		if err != nil {
-			return err
-		}
-		return write(result)
-	}})
-	task.AddCommand(&cobra.Command{Use: "workflows ID", Short: "Inspect available ONES workflows", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(dir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if name != "ones.cn" {
-			return fmt.Errorf("workflows requires ONES provider")
-		}
-		raw, err := provider.IssueWorkflows(c.Context(), dir, args[0])
+		item, err := service.GetTask(c.Context(), args[0])
 		if err != nil {
 			return err
 		}
-		var result any
-		if err = json.Unmarshal(raw, &result); err != nil {
+		return write(item)
+	}})
+	task.AddCommand(&cobra.Command{Use: "workflows ID", Short: "List available task statuses", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		service, err := provider.Open(dir)
+		if err != nil {
+			return err
+		}
+		result, err := service.Transitions(c.Context(), args[0])
+		if err != nil {
 			return err
 		}
 		return write(result)
 	}})
 	var refsFile string
-	refsSet := &cobra.Command{Use: "refs-set ID", Short: "Update local task design references", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+	refsSet := &cobra.Command{Use: "refs-set ID", Short: "Update task design references", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(dir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
-		}
-		if name != "ones.cn" {
-			return fmt.Errorf("refs-set requires ONES provider")
 		}
 		var r io.Reader
 		if refsFile == "-" {
 			r = c.InOrStdin()
 		} else {
-			f, err := os.Open(refsFile)
-			if err != nil {
-				return err
+			f, e := os.Open(refsFile)
+			if e != nil {
+				return e
 			}
 			defer f.Close()
 			r = f
@@ -1282,47 +880,28 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if len(data) > domain.MaxInputBytes {
 			return fmt.Errorf("reference file too large")
 		}
-		var refs []ones.DesignRef
+		var refs []domain.DesignRef
 		if err = json.Unmarshal(data, &refs); err != nil || refs == nil {
 			return fmt.Errorf("reference file must be a JSON array")
 		}
-		cwd, err := os.Getwd()
+		result, err := service.SetReferences(c.Context(), []provider.ReferenceUpdate{{ID: args[0], Refs: refs}})
 		if err != nil {
 			return err
 		}
-		state, err := workspace.Discover(root, cwd)
-		if err != nil {
-			return err
-		}
-		local := make([]domain.DesignRef, 0, len(refs))
-		for _, ref := range refs {
-			local = append(local, domain.DesignRef{Module: ref.Module, Section: ref.Section})
-		}
-		if err = application.SetTaskRefs(c.Context(), state, args[0], local); err != nil {
-			return err
-		}
-		if len(local) > 0 {
-			if err = ones.AdvanceRequirement(c.Context(), dir, args[0]); err != nil {
-				return fmt.Errorf("local references saved but ONES planning transition failed: %w", err)
-			}
-		}
-		return write(map[string]any{"task": args[0], "refs": local})
+		return write(result)
 	}}
 	refsSet.Flags().StringVar(&refsFile, "file", "", "JSON design references file or -")
 	_ = refsSet.MarkFlagRequired("file")
 	task.AddCommand(refsSet)
 	var batchRefsFile string
-	refsBatch := &cobra.Command{Use: "refs-batch", Short: "Update local task design references in a batch", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+	refsBatch := &cobra.Command{Use: "refs-batch", Short: "Update task design references", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
 		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(dir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
-		}
-		if name != "ones.cn" {
-			return fmt.Errorf("refs-batch requires ONES provider")
 		}
 		f, err := os.Open(batchRefsFile)
 		if err != nil {
@@ -1336,61 +915,34 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if len(data) > domain.MaxInputBytes {
 			return fmt.Errorf("reference file too large")
 		}
-		var updates []ones.RefsUpdate
+		var updates []provider.ReferenceUpdate
 		if err = json.Unmarshal(data, &updates); err != nil {
 			return err
 		}
-		cwd, err := os.Getwd()
+		result, err := service.SetReferences(c.Context(), updates)
 		if err != nil {
 			return err
 		}
-		state, err := workspace.Discover(root, cwd)
-		if err != nil {
-			return err
-		}
-		local := make([]application.TaskRefsUpdate, 0, len(updates))
-		for _, update := range updates {
-			refs := make([]domain.DesignRef, 0, len(update.Refs))
-			if update.Refs == nil {
-				return fmt.Errorf("refs must be an array")
-			}
-			for _, ref := range update.Refs {
-				refs = append(refs, domain.DesignRef{Module: ref.Module, Section: ref.Section})
-			}
-			local = append(local, application.TaskRefsUpdate{ID: update.ID, Refs: refs})
-		}
-		if err = application.SetTaskRefsBatch(c.Context(), state, local); err != nil {
-			return err
-		}
-		for _, update := range local {
-			if len(update.Refs) > 0 {
-				if err = ones.AdvanceRequirement(c.Context(), dir, update.ID); err != nil {
-					return fmt.Errorf("local references saved but ONES planning transition failed for %s: %w", update.ID, err)
-				}
-			}
-		}
-		return write(map[string]any{"updated": len(local)})
+		return write(result)
 	}}
 	refsBatch.Flags().StringVar(&batchRefsFile, "file", "", "JSON reference update array")
 	_ = refsBatch.MarkFlagRequired("file")
 	task.AddCommand(refsBatch)
 	var nextModule string
 	next := &cobra.Command{Use: "next", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
-		dir, err := workspaceRoot()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		if nextModule == "" {
-			nextModule, err = defaultLocalIteration()
-			if err != nil {
-				return err
-			}
+		service, err := provider.Open(dir)
+		if err != nil {
+			return err
 		}
 		nextLimit := limit
 		if !c.Flags().Changed("limit") && !c.InheritedFlags().Changed("limit") {
 			nextLimit = 1
 		}
-		items, err := application.NextTasks(context.Background(), dir, nextModule, nextLimit)
+		items, err := service.Next(c.Context(), nextModule, nextLimit)
 		if err != nil {
 			return err
 		}
@@ -1401,62 +953,44 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	next.Flags().StringVar(&nextModule, "iteration", "", "iteration ID")
 	task.AddCommand(next)
 	var actor, reason, session string
-	var claimWorkflow string
 	var forceClaim bool
 	var lease time.Duration
 	var expectedVersion int
-	var transitionWorkflow string
-	transition := &cobra.Command{Use: "transition ID", Short: "Execute an ONES workflow", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+	var transitionStatus, transitionActor, transitionSession, transitionReason string
+	var transitionVersion int
+	transition := &cobra.Command{Use: "transition ID", Short: "Transition task status", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(dir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if name != "ones.cn" {
-			return fmt.Errorf("transition requires ONES provider")
-		}
-		result, err := ones.TransitionByWorkflow(c.Context(), dir, args[0], transitionWorkflow)
+		result, err := service.Transition(c.Context(), args[0], provider.TransitionOptions{Status: transitionStatus, Actor: transitionActor, SessionID: transitionSession, Version: transitionVersion, Reason: transitionReason})
 		if err != nil {
 			return err
 		}
 		return write(result)
 	}}
-	transition.Flags().StringVar(&transitionWorkflow, "workflow", "", "executable workflow ID")
-	_ = transition.MarkFlagRequired("workflow")
+	transition.Flags().StringVar(&transitionStatus, "status", "", "target status")
+	transition.Flags().StringVar(&transitionActor, "actor", "", "actor ID")
+	transition.Flags().StringVar(&transitionSession, "session", "", "session ID")
+	transition.Flags().StringVar(&transitionReason, "reason", "", "transition reason")
+	transition.Flags().IntVar(&transitionVersion, "expected-version", 0, "current version")
+	_ = transition.MarkFlagRequired("status")
 	task.AddCommand(transition)
+
 	claim := &cobra.Command{Use: "claim ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		providerDir, err := providerRoot()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(providerDir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if name == "ones.cn" {
-			if c.Flags().Changed("lease") {
-				return fmt.Errorf("ONES tasks do not use leases")
-			}
-			change, err := ones.ClaimByStatus(c.Context(), providerDir, args[0], claimWorkflow, forceClaim)
-			if err != nil {
-				return err
-			}
-			return write(change)
-		}
-		if claimWorkflow != "" || forceClaim {
-			return fmt.Errorf("--workflow and --force are only supported by ONES provider")
-		}
-		if actor == "" {
-			return fmt.Errorf("--actor is required for the file provider")
-		}
-		dir, err := workspaceRoot()
-		if err != nil {
-			return err
-		}
-		change, err := application.Claim(context.Background(), dir, args[0], actor, lease)
+		change, err := service.Claim(c.Context(), args[0], provider.ClaimOptions{Actor: actor, Duration: lease, Force: forceClaim, LeaseSpecified: c.Flags().Changed("lease")})
 		if err != nil {
 			return err
 		}
@@ -1464,40 +998,37 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}}
 	claim.Flags().StringVar(&actor, "actor", "", "actor ID")
 	claim.Flags().DurationVar(&lease, "lease", 30*time.Minute, "lease duration")
-	claim.Flags().StringVar(&claimWorkflow, "workflow", "", "ONES workflow ID to enter development")
-	claim.Flags().BoolVar(&forceClaim, "force", false, "force claim an in-progress ONES task")
+	claim.Flags().BoolVar(&forceClaim, "force", false, "force claim an in-progress task")
 	task.AddCommand(claim)
 	var assignee string
-	assign := &cobra.Command{Use: "assign ID", Short: "Set or clear the assignee of a pending task", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		dir, err := workspaceRoot()
+	assign := &cobra.Command{Use: "assign ID", Short: "Set or clear the assignee", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		if err = application.AssignTask(context.Background(), dir, args[0], assignee); err != nil {
+		service, err := provider.Open(dir)
+		if err != nil {
 			return err
 		}
-		return write(map[string]string{"task": args[0], "assignee": assignee})
+		value, err := service.Assign(c.Context(), args[0], assignee)
+		if err != nil {
+			return err
+		}
+		return write(value)
 	}}
 	assign.Flags().StringVar(&assignee, "user", "", "user ID (empty clears the assignee)")
 	_ = assign.MarkFlagRequired("user")
 	task.AddCommand(assign)
 	renew := &cobra.Command{Use: "renew ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		providerDir, err := providerRoot()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		name, err := provider.Selected(providerDir)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if name == "ones.cn" {
-			return fmt.Errorf("ONES remote leases have been removed")
-		}
-		dir, err := workspaceRoot()
-		if err != nil {
-			return err
-		}
-		change, err := application.Renew(context.Background(), dir, args[0], actor, session, expectedVersion, lease)
+		change, err := service.Renew(c.Context(), args[0], provider.RenewOptions{Actor: actor, SessionID: session, Version: expectedVersion, Duration: lease})
 		if err != nil {
 			return err
 		}
@@ -1512,15 +1043,19 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	_ = renew.MarkFlagRequired("expected-version")
 	task.AddCommand(renew)
 	recoverCmd := &cobra.Command{Use: "recover ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		dir, err := workspaceRoot()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		change, err := application.RecoverTask(context.Background(), dir, args[0], actor, reason)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		return write(change)
+		value, err := service.Recover(c.Context(), args[0], actor, reason)
+		if err != nil {
+			return err
+		}
+		return write(value)
 	}}
 	recoverCmd.Flags().StringVar(&actor, "actor", "", "actor ID")
 	recoverCmd.Flags().StringVar(&reason, "reason", "", "recovery reason")
@@ -1530,7 +1065,11 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	var updateStatus, updateActor, updateReason, updateSession, evidenceFile string
 	var updateVersion int
 	taskUpdate := &cobra.Command{Use: "update ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		dir, err := workspaceRoot()
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
@@ -1552,11 +1091,11 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 				return err
 			}
 		}
-		changes, err := application.UpdateTasks(context.Background(), dir, []application.UpdateRequest{{ID: args[0], Status: updateStatus, Version: updateVersion, Actor: updateActor, SessionID: updateSession, Reason: updateReason, Evidence: evidence}})
+		change, err := service.Transition(c.Context(), args[0], provider.TransitionOptions{Status: updateStatus, Actor: updateActor, Version: updateVersion, SessionID: updateSession, Reason: updateReason, Evidence: evidence})
 		if err != nil {
 			return err
 		}
-		return write(changes[0])
+		return write(change)
 	}}
 	taskUpdate.Flags().StringVar(&updateStatus, "status", "", "new status")
 	taskUpdate.Flags().StringVar(&updateActor, "actor", "", "actor ID")
@@ -1564,52 +1103,36 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	taskUpdate.Flags().StringVar(&updateReason, "reason", "", "transition reason")
 	taskUpdate.Flags().StringVar(&evidenceFile, "evidence-file", "", "evidence YAML")
 	taskUpdate.Flags().IntVar(&updateVersion, "expected-version", 0, "current version")
-	for _, f := range []string{"status", "actor", "expected-version"} {
-		_ = taskUpdate.MarkFlagRequired(f)
-	}
+	_ = taskUpdate.MarkFlagRequired("status")
 	task.AddCommand(taskUpdate)
 	var maxTokens int
 	var manifestFile string
 	var reuseKnown bool
 	contextCmd := &cobra.Command{Use: "context ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
-		providerDir, err := providerRoot()
-		if err != nil {
-			return err
-		}
-		name, err := provider.Selected(providerDir)
-		if err != nil {
-			return err
-		}
-		if name == "ones.cn" {
-			if manifestFile != "" || reuseKnown {
-				return fmt.Errorf("ONES provider 暂不支持增量上下文")
-			}
-			data, err := provider.IssueContext(c.Context(), providerDir, args[0], maxTokens)
-			if err != nil {
-				return err
-			}
-			return write(data)
-		}
-		dir, err := workspaceRoot()
-		if err != nil {
-			return err
-		}
 		if (manifestFile != "") != reuseKnown {
 			return fmt.Errorf("--known-manifest and --reuse-known must be provided together")
 		}
 		var known map[string]string
 		if manifestFile != "" {
-			f, e := os.Open(manifestFile)
-			if e != nil {
-				return e
+			f, err := os.Open(manifestFile)
+			if err != nil {
+				return err
 			}
 			defer f.Close()
-			known, e = application.ReadManifest(f)
-			if e != nil {
-				return e
+			known, err = application.ReadManifest(f)
+			if err != nil {
+				return err
 			}
 		}
-		data, err := application.BuildContextIncremental(context.Background(), dir, args[0], maxTokens, known)
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		service, err := provider.Open(dir)
+		if err != nil {
+			return err
+		}
+		data, err := service.Context(c.Context(), args[0], provider.ContextOptions{MaxTokens: maxTokens, Known: known, ReuseKnown: reuseKnown})
 		if err != nil {
 			return err
 		}
@@ -1646,15 +1169,19 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err != nil {
 			return err
 		}
-		dir, err := workspaceRoot()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		changes, err := application.UpdateTasks(context.Background(), dir, updates)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		return write(map[string]any{"items": changes})
+		value, err := service.BulkUpdate(c.Context(), updates)
+		if err != nil {
+			return err
+		}
+		return write(value)
 	}}
 	bulk.Flags().StringVar(&bulkModule, "module", "", "legacy iteration ID")
 	_ = bulk.Flags().MarkHidden("module")
@@ -1665,19 +1192,17 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	cmd.AddCommand(task)
 	var searchQuery, searchModule string
 	search := &cobra.Command{Use: "search", Short: "Search tasks and design sections", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
-		dir, e := workspaceRoot()
-		if e != nil {
-			return e
+		dir, err := providerRoot()
+		if err != nil {
+			return err
 		}
-		if searchModule == "" {
-			searchModule, e = defaultLocalIteration()
-			if e != nil {
-				return e
-			}
+		service, err := provider.Open(dir)
+		if err != nil {
+			return err
 		}
-		page, e := application.Search(context.Background(), dir, searchQuery, searchModule, limit, cursor)
-		if e != nil {
-			return e
+		page, err := service.Search(c.Context(), searchQuery, searchModule, limit, cursor)
+		if err != nil {
+			return err
 		}
 		return write(page)
 	}}
@@ -1700,35 +1225,39 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}})
 	var details bool
 	statusCmd := &cobra.Command{Use: "status", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
-		dir, err := workspaceRoot()
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
 		if details {
-			page, err := application.ListTasks(context.Background(), dir, "", "", limit, cursor)
+			page, err := service.StatusDetails(c.Context(), limit, cursor)
 			if err != nil {
 				return err
 			}
 			return write(page)
 		}
-		result, err := application.Status(context.Background(), dir)
+		summary, err := service.Status(c.Context())
 		if err != nil {
 			return err
 		}
-		return write(result)
+		return write(summary)
 	}}
 	statusCmd.Flags().BoolVar(&details, "details", false, "list tasks")
 	cmd.AddCommand(statusCmd)
 	cmd.AddCommand(&cobra.Command{Use: "validate", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
-		cwd, err := os.Getwd()
+		dir, err := providerRoot()
 		if err != nil {
 			return err
 		}
-		dir, err := workspace.Discover(root, cwd)
+		service, err := provider.Open(dir)
 		if err != nil {
 			return err
 		}
-		if err = application.Validate(context.Background(), dir); err != nil {
+		if err = service.Validate(c.Context()); err != nil {
 			return err
 		}
 		return write(map[string]bool{"valid": true})
