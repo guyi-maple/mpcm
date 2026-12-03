@@ -21,7 +21,7 @@ description: 管理软件项目目标、模块设计、依赖及任务状态，�
 
 ## 持续开发
 
-1. 用 `status` 查看摘要；用户指定任务时直接使用 `task get`，否则用 `task next` 查找可执行任务，并通过 `task claim` 领取；只有领取成功的会话才能开始任务。独立 worktree 或不同机器不共享本地锁，不得将其视为跨工作区协调。
+1. 用 `status` 查看摘要；用户指定任务时直接使用 `task get`，否则用 `task next` 查找可执行任务，并通过 `task claim` 领取；只有领取成功的会话才能开始任务。已配置共享状态的关联 worktree 共用本地锁；不同机器不共享本地锁。
 2. 记录 `task claim` 返回的 `sessionId`；每次续租以及 running/review 状态变更都传入 `--session` 和领取时的 actor，禁止多个会话共享该 ID。使用 `task context` 和必要的 `module design` 读取总体规划摘要、当前任务及其直接依赖任务引用的设计，记录返回的 `contextHash`；章节中的 `taskIds` 标识引用来源。检查输出是否包含所有必需信息；不足时按需读取，不假装上下文完整。
 3. 只读取相关源代码，实施任务并执行真实测试。如需改变设计，说明原因和影响，遵循用户指令和项目协作要求；当前没有 `module patch`，可按 `module replace-design --help` 使用完整设计替换及哈希检查。
 4. 使用实际返回的版本号和 actor 调用 `task update`，提交 review 时生成真实验收证据；只有验收满足时才标记 completed。证据字段见 [定义格式](references/schemas.md)，不得虚构测试结果。

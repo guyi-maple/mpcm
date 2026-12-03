@@ -19,6 +19,11 @@ func Discover(root, cwd string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if shared, ok, err := sharedIfPresent(p); err != nil {
+			return "", err
+		} else if ok {
+			return shared, nil
+		}
 		if s, err := os.Stat(filepath.Join(p, ".project", "project.yaml")); err != nil || !s.Mode().IsRegular() {
 			return "", fmt.Errorf("workspace not found at %s: %w", p, os.ErrNotExist)
 		}
@@ -33,6 +38,11 @@ func Discover(root, cwd string) (string, error) {
 		return "", err
 	}
 	for {
+		if shared, ok, err := sharedIfPresent(p); err != nil {
+			return "", err
+		} else if ok {
+			return shared, nil
+		}
 		if s, err := os.Stat(filepath.Join(p, ".project", "project.yaml")); err == nil && s.Mode().IsRegular() {
 			return p, nil
 		}

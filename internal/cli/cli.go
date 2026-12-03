@@ -12,6 +12,7 @@ import (
 	"mpcm/internal/output"
 	"mpcm/internal/workspace"
 	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -57,6 +58,72 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		}
 		return output.Write(stdout, output.Response{OK: true, Data: data})
 	}
+	sharedCmd := &cobra.Command{Use: "state", Short: "Manage shared project state"}
+	sharedCmd.AddCommand(&cobra.Command{Use: "migrate", Short: "Copy local project data into shared state", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		source := root
+		if source == "" {
+			var err error
+			source, err = os.Getwd()
+			if err != nil {
+				return err
+			}
+		}
+		original := source
+		source, err := workspace.Discover(source, source)
+		if err != nil {
+			return err
+		}
+		if shared, e := workspace.SharedRoot(original); e == nil && source == shared {
+			source = filepath.Dir(shared)
+		}
+		target, err := application.MigrateShared(context.Background(), source)
+		if err != nil {
+			return err
+		}
+		return write(map[string]string{"path": target, "backup": source, "branch": "mpcm/state"})
+	}})
+	sharedCmd.AddCommand(&cobra.Command{Use: "attach", Short: "Attach to existing remote state branch", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		source := root
+		if source == "" {
+			var err error
+			source, err = os.Getwd()
+			if err != nil {
+				return err
+			}
+		}
+		target, err := application.AttachShared(context.Background(), source)
+		if err != nil {
+			return err
+		}
+		return write(map[string]string{"path": target, "branch": "mpcm/state"})
+	}})
+	cmd.AddCommand(sharedCmd)
+	cmd.AddCommand(&cobra.Command{Use: "sync", Short: "Commit and synchronize shared project state", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		dir, err := workspace.Discover(root, cwd)
+		if err != nil {
+			return err
+		}
+		sharedFrom := cwd
+		if root != "" {
+			sharedFrom = root
+		}
+		shared, err := workspace.SharedRoot(sharedFrom)
+		if err != nil {
+			return err
+		}
+		if dir != shared {
+			return fmt.Errorf("shared state is not configured; run mpcm state migrate first")
+		}
+		rev, err := application.SyncShared(context.Background(), dir)
+		if err != nil {
+			return err
+		}
+		return write(map[string]string{"revision": rev})
+	}})
 	var file string
 	initCmd := &cobra.Command{Use: "init", Short: "Initialize a project", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
 		var r io.Reader

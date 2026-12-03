@@ -436,6 +436,10 @@ func Validate(ctx context.Context, root string) error {
 		return err
 	}
 	defer s.Close()
+	return validateUnlocked(root)
+}
+
+func validateUnlocked(root string) error {
 	p, _, e := repository.ReadProject(root)
 	if e != nil {
 		return e
