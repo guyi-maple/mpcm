@@ -10,7 +10,7 @@ import (
 
 func TestUserSetMultipleWords(t *testing.T) {
 	root := t.TempDir()
-	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules: []\n")
+	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations: []\n")
 	if _, err := application.Init(context.Background(), root, project); err != nil {
 		t.Fatal(err)
 	}

@@ -39,8 +39,8 @@ func TestSharedMigrationWorktreesAndSync(t *testing.T) {
 	testGit(t, source, "add", "README")
 	testGit(t, source, "commit", "-m", "init")
 	ctx := context.Background()
-	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: core\n    name: Core\n    dependencies: []\n")
-	tasks := []byte("schemaVersion: 1\nmoduleId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
+	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations:\n  - id: core\n    name: Core\n    dependencies: []\n")
+	tasks := []byte("schemaVersion: 1\niterationId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
 	if _, err := Init(ctx, source, project); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestSharedMigrationWorktreesAndSync(t *testing.T) {
 		t.Fatalf("published branch check: %+v %v", result, err)
 	}
 	testGit(t, source, "fetch", "origin", "refs/heads/mpcm/state")
-	testGit(t, source, "cat-file", "-e", "FETCH_HEAD:.project/modules/core/task-A.yaml")
+	testGit(t, source, "cat-file", "-e", "FETCH_HEAD:.project/iterations/core/task-A.yaml")
 	// 另一份克隆可连接远端状态；出现分叉时保留本地提交并拒绝覆盖。
 	clone := filepath.Join(base, "clone")
 	testGit(t, base, "clone", remote, clone)
@@ -176,7 +176,7 @@ func TestMigrateLegacyIndependentStatePreservesData(t *testing.T) {
 		t.Fatal(err)
 	}
 	testGit(t, legacy, "init", "-b", "mpcm/state")
-	project := []byte("schemaVersion: 1\nid: saved\nname: Saved\nobjective: test\ntechnology: {}\nconstraints: []\nmodules: []\n")
+	project := []byte("schemaVersion: 1\nid: saved\nname: Saved\nobjective: test\ntechnology: {}\nconstraints: []\niterations: []\n")
 	if _, err := Init(context.Background(), legacy, project); err != nil {
 		t.Fatal(err)
 	}

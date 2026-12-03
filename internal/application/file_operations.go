@@ -263,7 +263,7 @@ func UpdateTasks(ctx context.Context, root string, updates []UpdateRequest) ([]T
 			return nil, &VersionConflict{t.State.Version}
 		}
 		if u.Module != "" && u.Module != t.ModuleID {
-			return nil, fmt.Errorf("task module mismatch")
+			return nil, fmt.Errorf("task iteration mismatch")
 		}
 		valid := t.State.Status == "running" && (u.Status == "review" || u.Status == "blocked" || u.Status == "failed" || u.Status == "pending") || t.State.Status == "review" && (u.Status == "running" || u.Status == "completed") || (t.State.Status == "blocked" || t.State.Status == "failed" || t.State.Status == "completed") && u.Status == "pending"
 		if !valid {
@@ -335,7 +335,7 @@ func UpdateTasks(ctx context.Context, root string, updates []UpdateRequest) ([]T
 }
 
 type DesignResult struct {
-	Module   string               `json:"module"`
+	Module   string               `json:"iteration"`
 	Sections []pcmcontext.Section `json:"sections,omitempty"`
 	Section  *pcmcontext.Section  `json:"section,omitempty"`
 	Content  string               `json:"content,omitempty"`
@@ -375,7 +375,7 @@ func ReadDesign(ctx context.Context, root, module, section string, list, full bo
 }
 
 type ContextSection struct {
-	Module  string   `json:"module"`
+	Module  string   `json:"iteration"`
 	Section string   `json:"section"`
 	Hash    string   `json:"hash"`
 	Content string   `json:"content,omitempty"`
@@ -573,7 +573,7 @@ func ReplaceDesign(ctx context.Context, root, module string, design, tasks []byt
 		return err
 	}
 	if tf.ModuleID != module {
-		return fmt.Errorf("module id mismatch")
+		return fmt.Errorf("iteration id mismatch")
 	}
 	sections, err := pcmcontext.Sections(design)
 	if err != nil {
@@ -708,6 +708,27 @@ func validateUnlocked(root string) error {
 	}
 	m := taskMap(all)
 	for _, t := range all {
+		seenParents := map[string]bool{}
+		for id := t.ID; id != ""; {
+			if seenParents[id] {
+				return fmt.Errorf("task parent cycle involving %s", id)
+			}
+			seenParents[id] = true
+			parent, ok := m[id]
+			if !ok {
+				break
+			}
+			id = parent.ParentID
+		}
+		if t.ParentID != "" {
+			parent, ok := m[t.ParentID]
+			if !ok {
+				return fmt.Errorf("unresolved parent %s for task %s", t.ParentID, t.ID)
+			}
+			if parent.ModuleID != t.ModuleID {
+				return fmt.Errorf("parent of task %s must be in the same iteration", t.ID)
+			}
+		}
 		for _, d := range t.Dependencies {
 			if _, ok := m[d]; !ok {
 				return fmt.Errorf("unresolved task dependency %s", d)

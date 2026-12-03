@@ -26,7 +26,7 @@ func ReadManifest(r io.Reader) (map[string]string, error) {
 	var input struct {
 		SchemaVersion int `json:"schemaVersion"`
 		Sections      []struct {
-			Module  string `json:"module"`
+			Module  string `json:"iteration"`
 			Section string `json:"section"`
 			Hash    string `json:"hash"`
 		} `json:"sections"`

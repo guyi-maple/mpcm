@@ -13,8 +13,8 @@ import (
 
 func TestIncrementalConfirmationAndOutputStats(t *testing.T) {
 	root := t.TempDir()
-	p := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: core\n    name: Core\n    dependencies: []\n")
-	tasks := []byte("schemaVersion: 1\nmoduleId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
+	p := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations:\n  - id: core\n    name: Core\n    dependencies: []\n")
+	tasks := []byte("schemaVersion: 1\niterationId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
 	if _, err := application.Init(context.Background(), root, p); err != nil {
 		t.Fatal(err)
 	}

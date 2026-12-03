@@ -22,7 +22,7 @@ func ImportModule(ctx context.Context, root, module string, design, tasks []byte
 		return err
 	}
 	if tf.ModuleID != module {
-		return fmt.Errorf("module id mismatch")
+		return fmt.Errorf("iteration id mismatch")
 	}
 	if _, err = pcmcontext.Sections(design); err != nil {
 		return err
@@ -43,7 +43,7 @@ func ImportModule(ctx context.Context, root, module string, design, tasks []byte
 		}
 	}
 	if !found {
-		return fmt.Errorf("module not found: %s", module)
+		return fmt.Errorf("iteration not found: %s", module)
 	}
 	dir := repository.ModuleDir(root, module)
 	if _, e := os.Stat(dir); e == nil {
@@ -73,7 +73,7 @@ func ImportModule(ctx context.Context, root, module string, design, tasks []byte
 	index := repository.TaskIndex{SchemaVersion: 1, ModuleID: module, Tasks: []repository.TaskIndexItem{}}
 	for _, t := range tf.Tasks {
 		if seen[t.ID] {
-			return fmt.Errorf("duplicate task ID across modules: %s", t.ID)
+			return fmt.Errorf("duplicate task ID across iterations: %s", t.ID)
 		}
 		index.Tasks = append(index.Tasks, repository.TaskIndexItem{ID: t.ID, Title: t.Title})
 	}

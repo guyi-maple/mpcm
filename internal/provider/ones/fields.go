@@ -17,7 +17,7 @@ type FieldMapping struct {
 	Description        string `json:"description,omitempty" yaml:"description,omitempty"`
 }
 type DesignRef struct {
-	Module  string `json:"module"`
+	Module  string `json:"iteration"`
 	Section string `json:"section"`
 }
 type TaskFields struct {

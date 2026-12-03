@@ -12,9 +12,9 @@ import (
 func TestReplaceDesign(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
-	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: core\n    name: Core\n    dependencies: []\n")
+	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations:\n  - id: core\n    name: Core\n    dependencies: []\n")
 	design := []byte("## Old\n<!-- pcm:section=old -->\nold\n")
-	tasks := []byte("schemaVersion: 1\nmoduleId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs:\n      - module: core\n        section: old\n    acceptanceCriteria: []\n")
+	tasks := []byte("schemaVersion: 1\niterationId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs:\n      - iteration: core\n        section: old\n    acceptanceCriteria: []\n")
 	if _, err := Init(ctx, root, project); err != nil {
 		t.Fatal(err)
 	}

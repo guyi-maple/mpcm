@@ -52,9 +52,11 @@ func safePath(root, rel string) (string, error) {
 	return p, nil
 }
 func TaskPath(root, module, id string) string {
-	return filepath.Join(root, ".project", "modules", module, "task-"+id+".yaml")
+	return filepath.Join(root, ".project", "iterations", module, "task-"+id+".yaml")
 }
-func ModuleDir(root, module string) string { return filepath.Join(root, ".project", "modules", module) }
+func ModuleDir(root, module string) string {
+	return filepath.Join(root, ".project", "iterations", module)
+}
 
 func ReadProject(root string) (domain.Project, []byte, error) {
 	b, err := safeRead(filepath.Join(root, ".project", "project.yaml"))
@@ -88,13 +90,13 @@ func ReadTask(root, module, id string) (domain.StoredTask, []byte, error) {
 	filtered := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	for i := 0; i < len(mapping.Content); i += 2 {
 		key := mapping.Content[i].Value
-		if key != "schemaVersion" && key != "moduleId" && key != "state" {
+		if key != "schemaVersion" && key != "iterationId" && key != "state" {
 			filtered.Content = append(filtered.Content, mapping.Content[i], mapping.Content[i+1])
 		}
 	}
 	wrapper := struct {
 		SchemaVersion int          `yaml:"schemaVersion"`
-		ModuleID      string       `yaml:"moduleId"`
+		ModuleID      string       `yaml:"iterationId"`
 		Tasks         []*yaml.Node `yaml:"tasks"`
 	}{1, module, []*yaml.Node{filtered}}
 	data, err := yaml.Marshal(wrapper)
@@ -113,7 +115,7 @@ type TaskIndexItem struct {
 }
 type TaskIndex struct {
 	SchemaVersion int             `yaml:"schemaVersion"`
-	ModuleID      string          `yaml:"moduleId"`
+	ModuleID      string          `yaml:"iterationId"`
 	Tasks         []TaskIndexItem `yaml:"tasks"`
 }
 
@@ -140,7 +142,7 @@ func ReadModuleTasks(root, module string) ([]domain.StoredTask, error) {
 		}
 	}
 	if tf.ModuleID != module {
-		return nil, fmt.Errorf("module index mismatch")
+		return nil, fmt.Errorf("iteration index mismatch")
 	}
 	all := make([]domain.StoredTask, 0, len(tf.Tasks))
 	seen := map[string]bool{}
@@ -184,7 +186,7 @@ func AllTasks(root string) ([]domain.StoredTask, error) {
 		}
 		for _, t := range ts {
 			if seen[t.ID] {
-				return nil, fmt.Errorf("duplicate task ID across modules: %s", t.ID)
+				return nil, fmt.Errorf("duplicate task ID across iterations: %s", t.ID)
 			}
 			seen[t.ID] = true
 		}

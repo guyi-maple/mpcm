@@ -4,7 +4,7 @@ mpcm（Project Context Manager）是面向 Coding Agent 和开发者的本地项
 
 ## 设计目标
 
-- 将项目目标、技术选型、模块设计、任务和依赖组织为可审查的文件，帮助跨会话延续开发工作。
+- 将项目目标、技术选型、迭代设计、任务和依赖组织为可审查的文件，帮助跨会话延续开发工作。
 - 用确定性的 CLI 管理任务状态与依赖，提供版本检查和本地协作能力。
 - 按任务提供必要的设计上下文，减少反复读取完整项目文档的开销；合成基准及其局限见 [基准报告](BENCHMARK.md)。
 - 独立于具体模型和 Coding Agent；CLI 不调用大模型，只有用户显式执行同步时才向配置的 Git 远端传输状态数据。
@@ -31,7 +31,7 @@ flowchart TD
 
 | 功能 | 状态 | 说明 |
 | --- | --- | --- |
-| 项目初始化、查看和更新；模块列表与导入 | 已实现 | 导入使用操作日志恢复中断的多文件写入 |
+| 项目初始化、查看和更新；迭代列表与导入 | 已实现 | 导入使用操作日志恢复中断的多文件写入 |
 | 任务查询、状态更新、批量更新和项目状态汇总 | 已实现 | 支持分页、版本检查与多文件操作恢复；冲突需显式处理 |
 | 任务依赖、下一任务、领取与回收 | 已实现 | 同一工作区支持领取、续租、会话校验和过期回收；不同工作区不共享锁 |
 | 设计章节读取、完整设计替换、任务上下文 | 部分实现 | 支持读取章节、组装上下文、校验哈希及完整设计替换 |
@@ -82,11 +82,11 @@ curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/main/uninstall.sh |
 
 在目标项目中启用或调用 `mpcm` skill，向 AI 编码工具描述项目目标、主要需求和已知约束。例如：
 
-> 使用 mpcm 管理这个项目。请结合现有代码，把项目拆分为模块和可验收的任务，初始化工作区并检查定义。
+> 使用 mpcm 管理这个项目。请结合现有代码，把项目拆分为迭代和可验收的任务，初始化工作区并检查定义。
 
-skill 会指导 AI 检查仓库、梳理目标和依赖，自动生成项目定义、模块设计及任务文件，再调用 `mpcm init`、`mpcm module import` 和 `mpcm validate`。对于无法从现有信息确定的关键决策，AI 会向你确认。你不需要手动编写 `project.yaml` 或 `tasks.yaml`；生成后的定义保存在项目的 `.project/` 中，可以审阅和版本管理。
+skill 会指导 AI 检查仓库、梳理目标和依赖，自动生成项目定义、迭代设计及任务文件，再调用 `mpcm init`、`mpcm iteration import` 和 `mpcm validate`。对于无法从现有信息确定的关键决策，AI 会向你确认。你不需要手动编写 `project.yaml` 或 `tasks.yaml`；生成后的定义保存在项目的 `.project/` 中，可以审阅和版本管理。
 
-已有总体设计时，skill 会指导 AI 按任务拆分相关设计章节，并让任务引用自己需要的章节，避免在各模块复制完整设计。`mpcm task context <任务ID>` 返回项目目标、技术选型与约束，以及当前任务和直接依赖任务引用的设计章节；共享章节去重并用 `taskIds` 标明引用来源。已有工作区的宽泛引用需要调整定义后才会变得精简。
+已有总体设计时，skill 会指导 AI 按任务拆分相关设计章节，并让任务引用自己需要的章节，避免在各迭代复制完整设计。`mpcm task context <任务ID>` 返回项目目标、技术选型与约束，以及当前任务和直接依赖任务引用的设计章节；共享章节去重并用 `taskIds` 标明引用来源。已有工作区的宽泛引用需要调整定义后才会变得精简。
 
 后续可以直接向 AI 提出“查看当前进度”“选择下一项可执行任务”或“继续实现指定任务”。skill 会指导它查询任务和必要上下文、领取任务并根据实际结果更新状态。
 
@@ -96,14 +96,14 @@ skill 会指导 AI 检查仓库、梳理目标和依赖，自动生成项目定�
 
 ```bash
 mpcm project info
-mpcm module list
+mpcm iteration list
 mpcm status
-mpcm task list --module <模块ID>
+mpcm task list --iteration <迭代ID>
 mpcm task get <任务ID>
 mpcm task next
 ```
 
-领取任务后保存返回的 `sessionId`，后续 `task renew` 和 running/review 状态的 `task update` 必须传入 `--session <sessionId>` 和相同的 `--actor`。领取失败的会话不得开始该任务。租约过期后需确认原会话已停止，再使用 `task recover` 显式回收。
+文件 provider 领取任务后需保存返回的 `sessionId`；续租和状态更新使用该会话。ONES provider 按远端状态领取，不使用远端租约。
 
 CLI 默认输出适合终端阅读的文本；脚本和 Agent 可使用 `--format json` 获取结构化输出。使用 `mpcm --help` 或 `mpcm task --help` 查看命令；在其他目录操作时可用 `--root` 指定项目目录。任务上下文预算采用完整 JSON 输出的 UTF-8 字节代理估算，并非模型实际 token 数。
 
@@ -119,14 +119,14 @@ mpcm stats --format json
 若当前会话仍完整持有此前读取的章节内容，可从上次 JSON 结果的 `data.sections` 制作清单：
 
 ```json
-{"schemaVersion": 1, "sections": [{"module": "core", "section": "api", "hash": "sha256:..."}]}
+{"schemaVersion": 1, "sections": [{"iteration": "core", "section": "api", "hash": "sha256:..."}]}
 ```
 
 将实际章节哈希写入文件后运行 `mpcm task context ID --known-manifest manifest.json --reuse-known`。两个参数必须同时提供；只有哈希匹配的章节正文才会被省略，`omitted` 列出省略项。新会话或不能确认旧正文仍可用时，应直接使用完整上下文，不使用增量选项。
 
 ### 旧工作区
 
-当前版本使用精简的任务索引和独立任务文件。遇到旧格式或缺失索引时，命令会报错，不会自动覆盖或删除数据。请先备份整个 `.project`；旧工作区不自动迁移，需要在新的空目录重新初始化并导入项目及模块定义，原有运行状态不会自动恢复。不要在未备份时删除旧工作区。
+当前版本使用精简的任务索引和独立任务文件。遇到旧格式或缺失索引时，命令会报错，不会自动覆盖或删除数据。请先备份整个 `.project`；旧工作区不自动迁移，需要在新的空目录重新初始化并导入项目及迭代定义，原有运行状态不会自动恢复。不要在未备份时删除旧工作区。
 
 ## 跨开发分支共享状态
 
@@ -177,9 +177,9 @@ go build -o mpcm.exe ./cmd/mpcm
 
 [MIT License](LICENSE)
 
-### 替换模块设计
+### 替换迭代设计
 
-使用 `mpcm module hashes MODULE --format json` 获取当前 `designHash` 和 `tasksHash`，再运行 `mpcm module replace-design MODULE --design design.md --tasks tasks.yaml --expected-design-hash HASH --expected-tasks-hash HASH`。任务文件采用导入时的完整任务定义格式；替换必须保留全部任务 ID，且只允许修改 `designRefs`。命令检查所有任务的设计引用，并保留任务状态；哈希过期时拒绝写入。任务定义哈希不包含运行状态。
+使用 `mpcm iteration hashes ITERATION --format json` 获取当前 `designHash` 和 `tasksHash`，再运行 `mpcm iteration replace-design ITERATION --design design.md --tasks tasks.yaml --expected-design-hash HASH --expected-tasks-hash HASH`。任务文件采用导入时的完整任务定义格式；替换必须保留全部任务 ID，且只允许修改 `designRefs`。命令检查所有任务的设计引用，并保留任务状态；哈希过期时拒绝写入。任务定义哈希不包含运行状态。
 
 ### 当前用户与任务执行人
 
@@ -191,20 +191,32 @@ go build -o mpcm.exe ./cmd/mpcm
 
 `mpcm connect file` 选择现有文件 provider；`mpcm connect ones.cn` 委托 ONES provider 检查其配置，然后保存选择。选择记录保存在当前工作区的 `.mpcm-local/provider`，目录中的忽略规则使它不随 Git 提交；没有记录时默认使用 `file`。`mpcm provider show` 显示当前选择。连接失败不会改变已有选择。
 
-首次执行 `mpcm connect ones.cn` 时使用默认 MCP 地址 `https://mcp.ones.cn/mcp`，提示输入 ONES 的 MCP 手工 token（并非 OpenAPI token），然后通过 MCP 初始化和工具列表验证连接，搜索并选择项目，并自动匹配语义明确的所属模块和开始前置依赖字段；设计引用和验收条件没有可靠的内置对应字段时保持未映射。token 输入不回显，保存在 `~/.mpcm/provider/ones-mcp.token`；连接配置保存在当前工作区的 `.mpcm-provider.yaml`。已有配置或 token 会复用。MCP 服务地址及手工 token 的获取方式见 ONES 个人中心与 MCP 管理入口；当前只支持手工 token，尚不支持 OAuth 浏览器授权。
+首次执行 `mpcm connect ones.cn` 时使用默认 MCP 地址 `https://mcp.ones.cn/mcp`，提示输入 ONES 的 MCP 手工 token（并非 OpenAPI token），然后通过 MCP 初始化和工具列表验证连接，搜索并选择项目，并尝试匹配工作项字段；目前尚未关联或同步 ONES 迭代；设计引用和验收条件没有可靠的内置对应字段时保持未映射。token 输入不回显，保存在 `~/.mpcm/provider/ones-mcp.token`；连接配置保存在当前工作区的 `.mpcm-provider.yaml`。已有配置或 token 会复用。MCP 服务地址及手工 token 的获取方式见 ONES 个人中心与 MCP 管理入口；当前只支持手工 token，尚不支持 OAuth 浏览器授权。
 
 ONES 任务命令、项目选择及当前分支设计管理仍在开发中；选择 ONES 后，尚未接通的命令会报错，避免误用本地任务状态。旧的 OpenAPI 项目配置不会自动迁移；请备份旧配置后重新连接。
 
 连接后可用 `mpcm provider tools NAME --format json` 查看 ONES MCP 工具的实时参数定义，或用 `mpcm provider projects [关键词] --format json` 只读搜索项目。ONES 服务每次最多返回 50 个项目；结果过多时请增加关键词。
 
-在 ONES 模式下，可先运行 `mpcm provider projects [关键词] --format json`，再用 `mpcm provider select-project 项目ID` 选择项目；选择前会通过 MCP 验证项目可访问，项目 ID 存在当前工作区的 `.mpcm-provider.yaml`。`mpcm module design 模块ID --full` 在 ONES 模式下读取当前工作区的 `.project/modules/模块ID/design.md`，可随当前代码分支管理。ONES 任务上下文及状态命令仍未接入。
+在 ONES 模式下，可先运行 `mpcm provider projects [关键词] --format json`，再用 `mpcm provider select-project 项目ID` 选择项目；选择前会通过 MCP 验证项目可访问，项目 ID 存在当前工作区的 `.mpcm-provider.yaml`。`mpcm iteration design 迭代ID --full` 在 ONES 模式下读取当前工作区的 `.project/iterations/迭代ID/design.md`，可随当前代码分支管理。ONES 工作项可通过已接入的任务命令访问。
 
-重新运行 `mpcm connect ones.cn` 可重新选择项目并匹配默认字段；向导未完成前不会修改已有项目配置。ONES 模式的 `mpcm module design` 读取当前工作区的设计文件；相应文件需要由 Git 跟踪才能随分支切换。
+重新运行 `mpcm connect ones.cn` 可重新选择项目并匹配默认字段；向导未完成前不会修改已有项目配置。ONES 模式的 `mpcm iteration design` 读取当前工作区的设计文件；相应文件需要由 Git 跟踪才能随分支切换。
 
-ONES 模式下，`mpcm task get 工作项UUID --format json` 读取工作项和章节引用，`mpcm task workflows 工作项UUID --format json` 查询当前可执行工作流。`mpcm task context 工作项UUID` 组装当前任务、直接依赖和当前工作区的设计章节；缺少引用区块或可解析的依赖字段时会拒绝声称上下文完整。目前依赖只接受 UUID 字符串数组，不支持增量上下文。
+ONES 模式下，`mpcm task get 工作项UUID` 查询工作项；章节引用来自同步后的本地任务文件，而不写入远端描述。`mpcm task refs-set 工作项UUID --file refs.json` 修改本地引用，文件格式为 `[{"iteration":"core","section":"intro"}]`；`mpcm task refs-batch --file updates.json` 支持批量本地更新，数组各项包含 `id` 和 `refs`。添加引用后，待规划的需求会按实际可执行工作流依次进入方案设计中、方案评审通过；关联已保存但状态流转失败时命令会报告失败，重新运行可继续处理。同步时也会处理已有本地引用的需求。
 
-使用 `mpcm task refs-set 工作项UUID --file refs.json --expected-description-hash HASH` 修改描述中的章节引用；哈希来自 `task get`。写前比较并写后复核，无法无损保留的富文本会被拒绝。`refs.json` 是形如 `[{"module":"core","section":"intro"}]` 的 JSON 数组。
+`mpcm task claim 工作项UUID` 可领取状态为方案评审通过或待开始的任务。开发中、研发中或进行中任务默认拒绝；显式 `--force` 会将工作项负责人改为当前 ONES 用户，不创建远端租约。远端状态检查与更新不是原子锁；请求结果未知时先重新读取。ONES 不支持 `task renew`；`task transition <ID> --workflow <工作流ID>` 使用当前可执行工作流，不依赖租约。
 
-使用 `mpcm task claim 工作项UUID --actor 名称 --workflow 工作流ID` 领取，工作流 ID 从 `task workflows` 查询。当前只接受从“待处理”“未进行”或“未开始”进入“开发中”或“进行中”的工作流；依赖任务必须处于“开发完成”。领取要求描述中已有章节引用区块、依赖字段可解析、当前 ONES 用户与指定负责人一致。后续使用 `task renew` 续租，或使用 `task transition 工作项UUID --workflow 工作流ID --actor 名称 --session 会话ID --expected-version 版本` 流转。流转前校验租约及上下文哈希；目标为“开发完成”时租约到期。一次 ONES 工作流请求同时提交状态和租约字段，实际是否可写受工作流和 ONES 权限限制。
+### ONES 迭代同步
 
-所有 ONES 读取后写入检查均为非原子操作，不保证跨机器互斥；请求超时或结果未知时请先重新读取，勿自动重试。当前实现基于模拟 MCP 响应测试，尚未对真实 ONES 工作项执行写操作验证。`task update`、批量操作及其他尚未实现的 ONES 命令仍会拒绝执行。
+通过 `mpcm iteration list` 查询远端迭代，使用 `mpcm iteration bind <本地迭代ID> <ONES迭代ID>` 建立关联，再用 `mpcm iteration sync <本地迭代ID>` 同步任务。同步保留本地状态和远端已移除的任务；远端迭代外的父任务记录在 `remoteParentId`，不会被视为本地任务。同步冲突需先核查本地和远端变化。
+
+AI 可以使用本地任务文件保存设计章节关联；将任务与设计匹配的分析由 Agent 完成。
+
+连接 ONES 后，可使用 `mpcm task list --iteration <远端迭代ID>` 查询任务，使用 `mpcm task create --iteration <远端迭代ID> --title <标题> --description <描述>` 创建顶层需求，添加 `--parent <远端任务ID>` 创建子任务。创建操作不自动重试；若结果未知，应先查询远端确认。ONES 迭代列表最多返回 50 条；ONES 任务列表支持 `--status <远端状态ID>`、`--limit` 和 `--cursor`；游标绑定结果快照，数据变化后需要重新查询。
+
+批量创建可使用 `mpcm task create-batch --iteration <远端迭代ID> --file <任务计划YAML> --receipt <回执文件>`。回执记录计划哈希、目标和已创建的工作项 ID；再次执行时必须沿用同一回执。网络异常后若回执包含 `inFlight`，需先到远端核实该任务创建结果，不能删除回执后直接重试。顶层任务创建为需求，下级任务创建为子任务。验收标准和范围写入描述，设计引用在创建前校验，保留在本地计划，不写入远端描述；当前不支持带依赖、指定负责人、非普通优先级或外部父任务的计划，会在写入前拒绝。
+
+### 当前迭代
+
+创建、导入或同步迭代成功后，CLI 会将当前迭代写入代码工作区的 `.mpcm-local/current-iteration.json`。该选择绑定当前 provider 和项目，不随共享状态同步。使用 `mpcm iteration current` 查看、`mpcm iteration use <ID>` 切换。`mpcm task list`、`task create`、`task create-batch`、`task next` 和 `task bulk-update` 在未指定 `--iteration` 时使用当前迭代；显式参数优先。文件模式下尚未设置当前迭代时，列表和下一任务保留原有的全项目查询行为。ONES 模式的当前迭代 ID 是远端 ID；切换项目后须重新选择。
+
+ONES 前置依赖应使用有方向的工作项关联字段。`mpcm task dependency-field <字段ID>` 校验并设置当前项目使用的字段，`mpcm task dependencies <任务ID>` 查询依赖；同步会将该字段的依赖写入本地任务定义，并在本地与远端均发生变更时报告冲突。ONES 的通用“关联”是双向关系，不包含前置方向，不能直接作为依赖字段。

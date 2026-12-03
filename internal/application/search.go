@@ -14,7 +14,7 @@ import (
 )
 
 type SearchItem struct {
-	Module  string `json:"module"`
+	Module  string `json:"iteration"`
 	Kind    string `json:"kind"`
 	ID      string `json:"id"`
 	Title   string `json:"title"`

@@ -6,7 +6,7 @@ import (
 )
 
 const taskExample = `schemaVersion: 1
-moduleId: core
+iterationId: core
 tasks:
   - id: CORE-01
     title: 实现功能

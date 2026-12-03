@@ -14,7 +14,7 @@ import (
 
 type TaskSummary struct {
 	ID      string `json:"id"`
-	Module  string `json:"module"`
+	Module  string `json:"iteration"`
 	Title   string `json:"title"`
 	Status  string `json:"status"`
 	Version int    `json:"version"`
@@ -26,7 +26,7 @@ type TaskPage struct {
 }
 type TaskDetail struct {
 	Task    domain.Task      `json:"task"`
-	Module  string           `json:"module"`
+	Module  string           `json:"iteration"`
 	Status  string           `json:"status"`
 	Version int              `json:"version"`
 	State   domain.TaskState `json:"state"`
@@ -45,7 +45,7 @@ type StatusSummary struct {
 	Review    int            `json:"review"`
 	Blocked   int            `json:"blocked"`
 	Failed    int            `json:"failed"`
-	Modules   []ModuleStatus `json:"modules"`
+	Modules   []ModuleStatus `json:"iterations"`
 }
 
 func ready(t domain.StoredTask, all map[string]domain.StoredTask, sections map[string]bool) bool {

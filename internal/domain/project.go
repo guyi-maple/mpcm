@@ -27,7 +27,7 @@ type Project struct {
 	Objective     string            `yaml:"objective" json:"objective"`
 	Technology    map[string]string `yaml:"technology" json:"technology"`
 	Constraints   []string          `yaml:"constraints" json:"constraints"`
-	Modules       []Module          `yaml:"modules" json:"modules"`
+	Modules       []Module          `yaml:"iterations" json:"iterations"`
 }
 
 // ParseProject 严格限制输入、字段、别名与项目依赖。
@@ -51,7 +51,7 @@ func ParseProject(data []byte) (Project, error) {
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return p, fmt.Errorf("project must be a mapping")
 	}
-	if err := requireKeys(doc.Content[0], "schemaVersion", "id", "name", "objective", "technology", "constraints", "modules"); err != nil {
+	if err := requireKeys(doc.Content[0], "schemaVersion", "id", "name", "objective", "technology", "constraints", "iterations"); err != nil {
 		return p, err
 	}
 	for _, key := range []string{"id", "name", "objective"} {
@@ -75,29 +75,29 @@ func ParseProject(data []byte) (Project, error) {
 			}
 		}
 	}
-	modules := mappingValue(doc.Content[0], "modules")
+	modules := mappingValue(doc.Content[0], "iterations")
 	if modules == nil || modules.Kind != yaml.SequenceNode {
-		return p, fmt.Errorf("modules must be a sequence")
+		return p, fmt.Errorf("iterations must be a sequence")
 	}
 	for _, m := range modules.Content {
 		if m.Kind != yaml.MappingNode {
-			return p, fmt.Errorf("module must be a mapping")
+			return p, fmt.Errorf("iteration must be a mapping")
 		}
 		if err := requireKeys(m, "id", "name", "dependencies"); err != nil {
 			return p, err
 		}
 		for _, key := range []string{"id", "name"} {
 			if err := stringNode(mappingValue(m, key)); err != nil {
-				return p, fmt.Errorf("module %s: %w", key, err)
+				return p, fmt.Errorf("iteration %s: %w", key, err)
 			}
 		}
 		d := mappingValue(m, "dependencies")
 		if d.Kind != yaml.SequenceNode {
-			return p, fmt.Errorf("module dependencies must be a sequence")
+			return p, fmt.Errorf("iteration dependencies must be a sequence")
 		}
 		for _, n := range d.Content {
 			if err := stringNode(n); err != nil {
-				return p, fmt.Errorf("module dependency: %w", err)
+				return p, fmt.Errorf("iteration dependency: %w", err)
 			}
 		}
 	}
@@ -177,13 +177,13 @@ func (p Project) Validate() error {
 	ids := make(map[string]Module, len(p.Modules))
 	for _, m := range p.Modules {
 		if !validID.MatchString(m.ID) {
-			return fmt.Errorf("invalid module id %q", m.ID)
+			return fmt.Errorf("invalid iteration id %q", m.ID)
 		}
 		if strings.TrimSpace(m.Name) == "" {
-			return fmt.Errorf("module %s has empty name", m.ID)
+			return fmt.Errorf("iteration %s has empty name", m.ID)
 		}
 		if _, ok := ids[m.ID]; ok {
-			return fmt.Errorf("duplicate module %s", m.ID)
+			return fmt.Errorf("duplicate iteration %s", m.ID)
 		}
 		ids[m.ID] = m
 	}
@@ -191,7 +191,7 @@ func (p Project) Validate() error {
 		seen := map[string]bool{}
 		for _, d := range m.Dependencies {
 			if _, ok := ids[d]; !ok {
-				return fmt.Errorf("module %s depends on missing module %s", m.ID, d)
+				return fmt.Errorf("iteration %s depends on missing iteration %s", m.ID, d)
 			}
 			if seen[d] {
 				return fmt.Errorf("duplicate dependency %s", d)
@@ -208,7 +208,7 @@ func (p Project) Validate() error {
 			for stack[i] != id {
 				i++
 			}
-			return fmt.Errorf("module dependency cycle: %s", strings.Join(append(append([]string{}, stack[i:]...), id), " -> "))
+			return fmt.Errorf("iteration dependency cycle: %s", strings.Join(append(append([]string{}, stack[i:]...), id), " -> "))
 		}
 		if states[id] == 2 {
 			return nil

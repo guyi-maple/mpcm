@@ -17,9 +17,9 @@ import (
 func TestContextDependenciesDedupBudgetAndHash(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
-	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: original\ntechnology: {language: Go}\nconstraints: [safe]\nmodules:\n  - id: core\n    name: Core\n    dependencies: []\n")
+	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: original\ntechnology: {language: Go}\nconstraints: [safe]\niterations:\n  - id: core\n    name: Core\n    dependencies: []\n")
 	design := []byte("## Shared\n<!-- pcm:section=shared -->\n共同设计\n\n## Dependency\n<!-- pcm:section=dep -->\n依赖设计\n\n## Own\n<!-- pcm:section=own -->\n任务设计\n")
-	tasks := []byte("schemaVersion: 1\nmoduleId: core\ntasks:\n  - id: A\n    title: A\n    description: dependency\n    designRefs:\n      - module: core\n        section: shared\n      - module: core\n        section: dep\n    acceptanceCriteria: []\n  - id: B\n    title: B\n    description: target\n    dependencies: [A]\n    designRefs:\n      - module: core\n        section: shared\n      - module: core\n        section: own\n    acceptanceCriteria: []\n")
+	tasks := []byte("schemaVersion: 1\niterationId: core\ntasks:\n  - id: A\n    title: A\n    description: dependency\n    designRefs:\n      - iteration: core\n        section: shared\n      - iteration: core\n        section: dep\n    acceptanceCriteria: []\n  - id: B\n    title: B\n    description: target\n    dependencies: [A]\n    designRefs:\n      - iteration: core\n        section: shared\n      - iteration: core\n        section: own\n    acceptanceCriteria: []\n")
 	if _, err := Init(ctx, root, project); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestContextDependenciesDedupBudgetAndHash(t *testing.T) {
 	if err != nil || claim.ContextHash != after.ContextHash {
 		t.Fatalf("claim hash: %+v %v", claim, err)
 	}
-	path := filepath.Join(root, ".project", "modules", "core", "design.md")
+	path := filepath.Join(root, ".project", "iterations", "core", "design.md")
 	if err = os.WriteFile(path, bytes.Replace(design, []byte("依赖设计"), []byte("变更设计"), 1), 0600); err != nil {
 		t.Fatal(err)
 	}

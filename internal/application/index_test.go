@@ -12,13 +12,13 @@ import (
 
 func TestTaskIndexAndValidation(t *testing.T) {
 	root := t.TempDir()
-	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: a\n    name: A\n    dependencies: []\n  - id: b\n    name: B\n    dependencies: []\n")
+	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations:\n  - id: a\n    name: A\n    dependencies: []\n  - id: b\n    name: B\n    dependencies: []\n")
 	if _, err := Init(context.Background(), root, project); err != nil {
 		t.Fatal(err)
 	}
 	design := []byte("## Task\n<!-- pcm:section=task -->\nBody\n")
 	tasks := func(module string) []byte {
-		return []byte("schemaVersion: 1\nmoduleId: " + module + "\ntasks:\n  - id: T-1\n    title: Test\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
+		return []byte("schemaVersion: 1\niterationId: " + module + "\ntasks:\n  - id: T-1\n    title: Test\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
 	}
 	if err := ImportModule(context.Background(), root, "a", design, tasks("a")); err != nil {
 		t.Fatal(err)

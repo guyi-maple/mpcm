@@ -95,7 +95,7 @@ func TestGitCloneAndCLIRecoveryEndToEnd(t *testing.T) {
 	project := filepath.Join(base, "project.yaml")
 	design := filepath.Join(base, "design.md")
 	tasks := filepath.Join(base, "tasks.yaml")
-	files := map[string]string{project: "schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: core\n    name: Core\n    dependencies: []\n", design: "## X\n<!-- pcm:section=x -->\ndesign\n", tasks: "schemaVersion: 1\nmoduleId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: [works]\n  - id: B\n    title: B\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n  - id: C\n    title: C\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n"}
+	files := map[string]string{project: "schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations:\n  - id: core\n    name: Core\n    dependencies: []\n", design: "## X\n<!-- pcm:section=x -->\ndesign\n", tasks: "schemaVersion: 1\niterationId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: [works]\n  - id: B\n    title: B\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n  - id: C\n    title: C\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n"}
 	for path, data := range files {
 		data = strings.ReplaceAll(data, "\n", "\r\n")
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
@@ -103,7 +103,7 @@ func TestGitCloneAndCLIRecoveryEndToEnd(t *testing.T) {
 		}
 	}
 	e2eRun(t, src, "init", "--file", project)
-	e2eRun(t, src, "module", "import", "core", "--design", design, "--tasks", tasks)
+	e2eRun(t, src, "iteration", "import", "core", "--design", design, "--tasks", tasks)
 	a := e2eClaim(t, src, "A")
 	evidence := filepath.Join(base, "evidence.yaml")
 	content := fmt.Sprintf("schemaVersion: 1\ncontextHash: %s\ncodeRevision: fixture\nchecks:\n  - criterion: works\n    passed: true\n    evidence: verified\ntests:\n  - command: test\n    exitCode: 0\n    summary: passed\n", a.Hash)
@@ -153,7 +153,7 @@ func TestGitCloneAndCLIRecoveryEndToEnd(t *testing.T) {
 		Files   []entry `json:"files"`
 	}{Version: 1}
 	for _, id := range []string{"B", "C"} {
-		rel := filepath.Join(".project", "modules", "core", "task-"+id+".yaml")
+		rel := filepath.Join(".project", "iterations", "core", "task-"+id+".yaml")
 		path := filepath.Join(clone, rel)
 		old, err := os.ReadFile(path)
 		if err != nil {

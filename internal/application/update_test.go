@@ -18,8 +18,8 @@ func updateFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	ctx := context.Background()
-	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: core\n    name: Core\n    dependencies: []\n")
-	tasks := []byte("schemaVersion: 1\nmoduleId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: [works]\n  - id: B\n    title: B\n    description: body\n    designRefs: []\n    acceptanceCriteria: [works]\n")
+	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations:\n  - id: core\n    name: Core\n    dependencies: []\n")
+	tasks := []byte("schemaVersion: 1\niterationId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: [works]\n  - id: B\n    title: B\n    description: body\n    designRefs: []\n    acceptanceCriteria: [works]\n")
 	if _, err := Init(ctx, root, project); err != nil {
 		t.Fatal(err)
 	}

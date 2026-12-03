@@ -12,18 +12,27 @@ import (
 	pcmcontext "mpcm/internal/context"
 	"mpcm/internal/output"
 	"mpcm/internal/repository"
+	"mpcm/internal/workspace"
 )
+
+var refID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 var issueIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 type Issue struct {
-	ID              string `json:"id"`
-	Title           string `json:"title"`
-	Description     string `json:"descriptionText"`
-	RichDescription string `json:"description"`
-	Project         struct {
+	ID               string `json:"id"`
+	DisplayID        string `json:"displayID,omitempty"`
+	HumanReadableKey string `json:"humanReadableKey,omitempty"`
+	Title            string `json:"title"`
+	Description      string `json:"descriptionText"`
+	RichDescription  string `json:"description"`
+	Project          struct {
 		ID string `json:"id"`
 	} `json:"project"`
+	IssueType struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"issueType"`
 	Status struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
@@ -63,7 +72,9 @@ func openClient(ctx context.Context, root string) (Config, *MCPClient, error) {
 	}
 	return cfg, client, nil
 }
-func fetchIssue(ctx context.Context, cfg Config, client *MCPClient, id string) (IssueView, error) {
+
+// fetchIssueCurrent 只读取工作项正文，章节引用由本地任务文件提供。
+func fetchIssueCurrent(ctx context.Context, cfg Config, client *MCPClient, id string) (IssueView, error) {
 	if !issueIDPattern.MatchString(id) {
 		return IssueView{}, fmt.Errorf("请提供 ONES 工作项 UUID")
 	}
@@ -81,82 +92,24 @@ func fetchIssue(ctx context.Context, cfg Config, client *MCPClient, id string) (
 	if issue.ID != id || issue.Project.ID != cfg.ProjectID {
 		return IssueView{}, fmt.Errorf("工作项不存在或不属于所选项目")
 	}
-	body, refs, found, err := ParseDescription(issue.Description)
-	if err != nil {
-		return IssueView{}, err
+	body := issue.Description
+	if body == "" && issue.RichDescription != "" {
+		body = issue.RichDescription
 	}
 	sum := sha256.Sum256([]byte(issue.Description))
-	return IssueView{Issue: issue, Description: body, DesignRefs: refs, HasDesignRefs: found, DescriptionHash: "sha256:" + hex.EncodeToString(sum[:])}, nil
+	return IssueView{Issue: issue, Description: body, DesignRefs: nil, HasDesignRefs: false, DescriptionHash: "sha256:" + hex.EncodeToString(sum[:])}, nil
 }
 
-// WriteRefs 在一次写入前比较描述哈希，无法阻止其他客户端在检查后并发修改。
-func WriteRefs(ctx context.Context, root, id, expected string, refs []DesignRef) (IssueView, error) {
-	if expected == "" {
-		return IssueView{}, fmt.Errorf("expected description hash is required")
-	}
-	cfg, client, err := openClient(ctx, root)
-	if err != nil {
-		return IssueView{}, err
-	}
-	if cfg.Fields.Description != "field002" {
-		return IssueView{}, fmt.Errorf("请先映射 ONES 文本描述字段")
-	}
-	view, err := fetchIssue(ctx, cfg, client, id)
-	if err != nil {
-		return IssueView{}, err
-	}
-	if view.DescriptionHash != expected {
-		return IssueView{}, fmt.Errorf("工作项描述已改变")
-	}
-	// 文本视图不能无损表达不同的富文本正文，拒绝以纯文本覆盖它。
-	if view.Issue.RichDescription != "" && view.Issue.RichDescription != view.Issue.Description {
-		return IssueView{}, fmt.Errorf("工作项包含富文本描述，无法安全保留原格式")
-	}
-	updated, err := PutDescriptionRefs(view.Issue.Description, refs)
-	if err != nil {
-		return IssueView{}, err
-	}
-	return writeDescription(ctx, cfg, client, view, updated)
-}
-
-// writeDescription 在提交后读取确认；错误结果未知时绝不自动重试。
-func writeDescription(ctx context.Context, cfg Config, client *MCPClient, view IssueView, updated string) (IssueView, error) {
-	id := view.Issue.ID
-	if cfg.Fields.Description != "field002" {
-		return IssueView{}, fmt.Errorf("请先映射 ONES 文本描述字段")
-	}
-	if view.Issue.RichDescription != "" && view.Issue.RichDescription != view.Issue.Description {
-		return IssueView{}, fmt.Errorf("工作项包含富文本描述，无法安全保留原格式")
-	}
-	raw, err := client.CallTool(ctx, "update_issue", map[string]any{"issueID": id, "fieldValues": []any{map[string]any{"fieldID": cfg.Fields.Description, "value": updated}}})
-	if err != nil {
-		return IssueView{}, fmt.Errorf("更新结果未知，请重新读取工作项确认: %w", err)
-	}
-	var response struct {
-		Result string `json:"result"`
-	}
-	if err = structured(raw, &response); err != nil {
-		return IssueView{}, fmt.Errorf("更新结果未知，请重新读取工作项确认: %w", err)
-	}
-	confirmed, err := fetchIssue(ctx, cfg, client, id)
-	if err != nil {
-		return IssueView{}, fmt.Errorf("更新后无法验证，请重新读取工作项: %w", err)
-	}
-	if confirmed.Issue.Description != updated {
-		return IssueView{}, fmt.Errorf("更新后描述与预期不一致，请重新读取工作项")
-	}
-	return confirmed, nil
-}
 func GetIssueView(ctx context.Context, root, id string) (IssueView, error) {
 	cfg, c, err := openClient(ctx, root)
 	if err != nil {
 		return IssueView{}, err
 	}
-	return fetchIssue(ctx, cfg, c, id)
+	return fetchIssueCurrent(ctx, cfg, c, id)
 }
 
 type ContextSection struct {
-	Module  string   `json:"module"`
+	Module  string   `json:"iteration"`
 	Section string   `json:"section"`
 	Hash    string   `json:"hash"`
 	Content string   `json:"content,omitempty"`
@@ -205,31 +158,70 @@ func BuildIssueContext(ctx context.Context, root, id string, max int) (IssueCont
 	if err != nil {
 		return IssueContext{}, err
 	}
-	task, err := fetchIssue(ctx, cfg, client, id)
+	stateRoot, err := workspace.Discover(root, root)
 	if err != nil {
 		return IssueContext{}, err
 	}
-	if !task.HasDesignRefs {
-		return IssueContext{}, fmt.Errorf("工作项描述缺少章节引用区块")
-	}
-	deps, err := dependencyIDs(task.Issue, cfg.Fields.Dependencies)
+	lock, err := repository.OpenFileSession(ctx, stateRoot)
 	if err != nil {
 		return IssueContext{}, err
 	}
-	project, _, err := repository.ReadProject(root)
+	defer lock.Close()
+	localTasks, err := repository.AllTasks(stateRoot)
+	if err != nil {
+		return IssueContext{}, err
+	}
+	localRefs := map[string][]DesignRef{}
+	for _, t := range localTasks {
+		refs := make([]DesignRef, 0, len(t.DesignRefs))
+		for _, r := range t.DesignRefs {
+			refs = append(refs, DesignRef{Module: r.Module, Section: r.Section})
+		}
+		localRefs[t.ID] = refs
+	}
+	task, err := fetchIssueCurrent(ctx, cfg, client, id)
+	if err != nil {
+		return IssueContext{}, err
+	}
+	refs, ok := localRefs[id]
+	if !ok || len(refs) == 0 {
+		return IssueContext{}, fmt.Errorf("local task has no design references: %s", id)
+	}
+	task.DesignRefs = refs
+	task.HasDesignRefs = true
+	var deps []string
+	fieldPresent := false
+	for _, field := range task.Issue.FieldValues {
+		if field.ID == cfg.Fields.Dependencies {
+			fieldPresent = true
+			break
+		}
+	}
+	if fieldPresent {
+		deps, err = dependencyIDs(task.Issue, cfg.Fields.Dependencies)
+	} else {
+		deps, err = queryDependencies(ctx, client, cfg, task.Issue)
+	}
+	if err != nil {
+		return IssueContext{}, err
+	}
+	project, _, err := repository.ReadProject(stateRoot)
 	if err != nil {
 		return IssueContext{}, err
 	}
 	result := IssueContext{Task: task, Dependencies: []IssueView{}, Project: project, Sections: []ContextSection{}}
 	sources := []IssueView{task}
 	for _, dep := range deps {
-		view, err := fetchIssue(ctx, cfg, client, dep)
+		view, err := fetchIssueCurrent(ctx, cfg, client, dep)
 		if err != nil {
 			return IssueContext{}, err
 		}
-		if !view.HasDesignRefs {
-			return IssueContext{}, fmt.Errorf("依赖工作项 %s 缺少章节引用区块", dep)
+		refs, ok := localRefs[dep]
+		if !ok || len(refs) == 0 {
+			return IssueContext{}, fmt.Errorf("local dependency has no design references: %s", dep)
 		}
+		view.DesignRefs = refs
+		view.HasDesignRefs = true
 		result.Dependencies = append(result.Dependencies, view)
 		sources = append(sources, view)
 	}
@@ -241,7 +233,7 @@ func BuildIssueContext(ctx context.Context, root, id string, max int) (IssueCont
 				result.Sections[ix].TaskIDs = append(result.Sections[ix].TaskIDs, item.Issue.ID)
 				continue
 			}
-			data, err := repository.ReadDesignFile(root, ref.Module)
+			data, err := repository.ReadDesignFile(stateRoot, ref.Module)
 			if err != nil {
 				return IssueContext{}, err
 			}
@@ -308,8 +300,38 @@ func Workflows(ctx context.Context, root, id string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = fetchIssue(ctx, cfg, c, id); err != nil {
+	if _, err = fetchIssueCurrent(ctx, cfg, c, id); err != nil {
 		return nil, err
 	}
 	return c.CallTool(ctx, "get_issue_executable_workflows", map[string]any{"issueID": id})
+}
+
+// ValidateDesignRefs 在远端写入前确认本地设计章节存在，防止写入悬空引用。
+func ValidateDesignRefs(root string, refs []DesignRef) error {
+	cache := map[string]map[string]bool{}
+	for _, ref := range refs {
+		if !refID.MatchString(ref.Module) || !refID.MatchString(ref.Section) {
+			return fmt.Errorf("invalid design reference")
+		}
+		sections, ok := cache[ref.Module]
+		if !ok {
+			raw, err := repository.ReadDesignFile(root, ref.Module)
+			if err != nil {
+				return err
+			}
+			parsed, err := pcmcontext.Sections(raw)
+			if err != nil {
+				return err
+			}
+			sections = map[string]bool{}
+			for _, section := range parsed {
+				sections[section.ID] = true
+			}
+			cache[ref.Module] = sections
+		}
+		if !sections[ref.Section] {
+			return fmt.Errorf("design section not found: %s/%s", ref.Module, ref.Section)
+		}
+	}
+	return nil
 }

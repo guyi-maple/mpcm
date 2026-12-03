@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"mpcm/internal/provider/ones"
 )
@@ -74,22 +73,6 @@ func ProjectFields(ctx context.Context, root, projectID string) (json.RawMessage
 
 func Issue(ctx context.Context, root, id string) (ones.IssueView, error) {
 	return ones.GetIssueView(ctx, root, id)
-}
-
-func RenewIssueLease(ctx context.Context, root, id, actor, session string, version int, duration time.Duration) (ones.Lease, error) {
-	return ones.RenewTaskLease(ctx, root, id, actor, session, version, duration)
-}
-
-func ClaimIssue(ctx context.Context, root, id, actor, workflow string, duration time.Duration) (ones.Lease, error) {
-	return ones.ClaimTask(ctx, root, id, actor, workflow, duration)
-}
-
-func TransitionIssue(ctx context.Context, root, id, workflow, actor, session string, version int) (ones.IssueView, error) {
-	return ones.TransitionTask(ctx, root, id, workflow, actor, session, version)
-}
-
-func WriteIssueRefs(ctx context.Context, root, id, expected string, refs []ones.DesignRef) (ones.IssueView, error) {
-	return ones.WriteRefs(ctx, root, id, expected, refs)
 }
 
 func IssueContext(ctx context.Context, root, id string, max int) (ones.IssueContext, error) {

@@ -7,7 +7,7 @@ import (
 
 func TestFieldMapping(t *testing.T) {
 	m := FieldMapping{Module: "m", DesignRefs: "r", Dependencies: "d", AcceptanceCriteria: "a"}
-	v := []FieldValue{{"m", json.RawMessage(`"core"`)}, {"r", json.RawMessage(`"[{\"module\":\"core\",\"section\":\"intro\"}]"`)}, {"d", json.RawMessage(`"[]"`)}, {"a", json.RawMessage(`"[\"test\"]"`)}}
+	v := []FieldValue{{"m", json.RawMessage(`"core"`)}, {"r", json.RawMessage(`"[{\"iteration\":\"core\",\"section\":\"intro\"}]"`)}, {"d", json.RawMessage(`"[]"`)}, {"a", json.RawMessage(`"[\"test\"]"`)}}
 	got, err := m.Decode(v)
 	if err != nil || got.Module != "core" || len(got.DesignRefs) != 1 {
 		t.Fatalf("%+v %v", got, err)

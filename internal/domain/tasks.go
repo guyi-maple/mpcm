@@ -10,11 +10,14 @@ import (
 )
 
 type DesignRef struct {
-	Module  string `yaml:"module" json:"module"`
+	Module  string `yaml:"iteration" json:"iteration"`
 	Section string `yaml:"section" json:"section"`
 }
 type Task struct {
-	ID                 string      `yaml:"id" json:"id"`
+	ID string `yaml:"id" json:"id"`
+	// ParentID 为空表示顶层任务；非空表示该任务属于指定父任务。
+	RemoteParentID     string      `yaml:"remoteParentId,omitempty" json:"remoteParentId,omitempty"`
+	ParentID           string      `yaml:"parentId,omitempty" json:"parentId,omitempty"`
 	Title              string      `yaml:"title" json:"title"`
 	Description        string      `yaml:"description" json:"description"`
 	Priority           string      `yaml:"priority" json:"priority"`
@@ -27,7 +30,7 @@ type Task struct {
 }
 type TaskFile struct {
 	SchemaVersion int    `yaml:"schemaVersion"`
-	ModuleID      string `yaml:"moduleId"`
+	ModuleID      string `yaml:"iterationId"`
 	Tasks         []Task `yaml:"tasks"`
 }
 
@@ -48,7 +51,7 @@ type TaskState struct {
 // StoredTask is the authoritative on-disk task record.
 type StoredTask struct {
 	SchemaVersion int    `yaml:"schemaVersion" json:"schemaVersion"`
-	ModuleID      string `yaml:"moduleId" json:"moduleId"`
+	ModuleID      string `yaml:"iterationId" json:"iterationId"`
 	Task          `yaml:",inline" json:",inline"`
 	State         TaskState `yaml:"state" json:"state"`
 }
@@ -75,10 +78,10 @@ func ParseTasks(data []byte) (TaskFile, error) {
 		return result, fmt.Errorf("task file must be a mapping")
 	}
 	n := doc.Content[0]
-	if err := requireKeys(n, "schemaVersion", "moduleId", "tasks"); err != nil {
+	if err := requireKeys(n, "schemaVersion", "iterationId", "tasks"); err != nil {
 		return result, err
 	}
-	if err := stringNode(mappingValue(n, "moduleId")); err != nil {
+	if err := stringNode(mappingValue(n, "iterationId")); err != nil {
 		return result, err
 	}
 	tasks := mappingValue(n, "tasks")
@@ -92,7 +95,7 @@ func ParseTasks(data []byte) (TaskFile, error) {
 		if err := requireKeys(item, "id", "title", "description", "designRefs", "acceptanceCriteria"); err != nil {
 			return result, err
 		}
-		for _, key := range []string{"id", "title", "description", "priority", "assignee"} {
+		for _, key := range []string{"id", "parentId", "remoteParentId", "title", "description", "priority", "assignee"} {
 			v := mappingValue(item, key)
 			if v != nil {
 				if err := stringNode(v); err != nil {
@@ -121,10 +124,10 @@ func ParseTasks(data []byte) (TaskFile, error) {
 			if ref.Kind != yaml.MappingNode {
 				return result, fmt.Errorf("design reference must be a mapping")
 			}
-			if err := requireKeys(ref, "module", "section"); err != nil {
+			if err := requireKeys(ref, "iteration", "section"); err != nil {
 				return result, err
 			}
-			for _, key := range []string{"module", "section"} {
+			for _, key := range []string{"iteration", "section"} {
 				if err := stringNode(mappingValue(ref, key)); err != nil {
 					return result, err
 				}
@@ -137,13 +140,19 @@ func ParseTasks(data []byte) (TaskFile, error) {
 		return result, err
 	}
 	if result.SchemaVersion != 1 || !validID.MatchString(result.ModuleID) {
-		return result, fmt.Errorf("invalid schema version or module id")
+		return result, fmt.Errorf("invalid schema version or iteration id")
 	}
 	seen := map[string]bool{}
 	for i := range result.Tasks {
 		task := &result.Tasks[i]
 		if !validID.MatchString(task.ID) || strings.TrimSpace(task.Title) == "" || strings.TrimSpace(task.Description) == "" {
 			return result, fmt.Errorf("invalid task id, title or description")
+		}
+		if task.RemoteParentID != "" && (!validID.MatchString(task.RemoteParentID) || task.RemoteParentID == task.ID || task.ParentID != "") {
+			return result, fmt.Errorf("invalid remote parent for %s", task.ID)
+		}
+		if task.ParentID != "" && (!validID.MatchString(task.ParentID) || task.ParentID == task.ID) {
+			return result, fmt.Errorf("invalid parent for %s", task.ID)
 		}
 		if task.Assignee != strings.TrimSpace(task.Assignee) {
 			return result, fmt.Errorf("invalid assignee for %s", task.ID)
@@ -184,6 +193,22 @@ func ParseTasks(data []byte) (TaskFile, error) {
 	for _, task := range result.Tasks {
 		byID[task.ID] = task
 	}
+	// 只检查当前输入中可见的父链；跨文件引用由完整性校验处理。
+	for _, task := range result.Tasks {
+		seenParents := map[string]bool{}
+		for id := task.ID; id != ""; {
+			if seenParents[id] {
+				return result, fmt.Errorf("task parent cycle involving %s", id)
+			}
+			seenParents[id] = true
+			parent, ok := byID[id]
+			if !ok {
+				break
+			}
+			id = parent.ParentID
+		}
+	}
+
 	states := map[string]int{}
 	var stack []string
 	var visit func(string) error

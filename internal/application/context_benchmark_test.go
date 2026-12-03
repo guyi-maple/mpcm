@@ -16,7 +16,7 @@ func BenchmarkContextOutput(b *testing.B) {
 	ctx := context.Background()
 	root := b.TempDir()
 	var project strings.Builder
-	project.WriteString("schemaVersion: 1\nid: bench\nname: Bench\nobjective: measured\ntechnology: {language: Go}\nconstraints: [mandatory-constraint]\nmodules:\n")
+	project.WriteString("schemaVersion: 1\nid: bench\nname: Bench\nobjective: measured\ntechnology: {language: Go}\nconstraints: [mandatory-constraint]\niterations:\n")
 	for m := 0; m < 20; m++ {
 		fmt.Fprintf(&project, "  - id: M%02d\n    name: Module%02d\n    dependencies: []\n", m, m)
 	}
@@ -34,9 +34,9 @@ func BenchmarkContextOutput(b *testing.B) {
 			fmt.Fprintf(&design, "## Section %d\n<!-- pcm:section=s%d -->\n%s\n", s, s, strings.Repeat("document content and design rules ", 45))
 		}
 		var tasks strings.Builder
-		fmt.Fprintf(&tasks, "schemaVersion: 1\nmoduleId: %s\ntasks:\n", module)
+		fmt.Fprintf(&tasks, "schemaVersion: 1\niterationId: %s\ntasks:\n", module)
 		for n := 0; n < 15; n++ {
-			fmt.Fprintf(&tasks, "  - id: T%02d-%02d\n    title: task\n    description: implementation\n    designRefs:\n      - module: %s\n        section: s%d\n    acceptanceCriteria: [verified]\n", m, n, module, n%3)
+			fmt.Fprintf(&tasks, "  - id: T%02d-%02d\n    title: task\n    description: implementation\n    designRefs:\n      - iteration: %s\n        section: s%d\n    acceptanceCriteria: [verified]\n", m, n, module, n%3)
 		}
 		if err := ImportModule(ctx, root, module, []byte(design.String()), []byte(tasks.String())); err != nil {
 			b.Fatal(err)

@@ -12,15 +12,15 @@ objective: 项目目标
 technology:
   language: Go
 constraints: []
-modules:
+iterations:
   - id: core
-    name: 核心模块
+    name: 核心迭代
     dependencies: []
 ```
 
-项目和模块 ID 由字母、数字、`_`、`-` 组成，以字母或数字开头，最长 64 字符；模块依赖必须存在且无环。技术选型的键和值均为字符串。
+项目和迭代 ID 由字母、数字、`_`、`-` 组成，以字母或数字开头，最长 64 字符；迭代依赖必须存在且无环。技术选型的键和值均为字符串。
 
-模块设计使用 `design.md`，在标题后紧邻稳定标记；任务引用应指向实际存在的章节：
+迭代设计使用 `design.md`，在标题后紧邻稳定标记；任务引用应指向实际存在的章节：
 
 ```markdown
 ## API
@@ -30,11 +30,11 @@ modules:
 
 # 导入任务定义
 
-`mpcm module import` 接受以下批量定义。导入后，它不再是任务运行状态的来源：CLI 会生成 `tasks.yaml` 索引及每项任务对应的 `task-<ID>.yaml`。
+`mpcm iteration import` 接受以下批量定义。导入后，它不再是任务运行状态的来源：CLI 会生成 `tasks.yaml` 索引及每项任务对应的 `task-<ID>.yaml`。
 
 ```yaml
 schemaVersion: 1
-moduleId: core
+iterationId: core
 tasks:
   - id: CORE-001
     title: 实现接口
@@ -42,21 +42,21 @@ tasks:
     priority: normal
     dependencies: []
     designRefs:
-      - module: core
+      - iteration: core
         section: api
     acceptanceCriteria:
       - 接口按约定返回结果
 ```
 
-任务 ID 在整个项目中唯一，格式与模块 ID 相同。`priority` 为 `high`、`normal` 或 `low`；任务依赖必须存在且无环。`designRefs` 和 `acceptanceCriteria` 必须显式提供列表。可选 `scope`、`forbiddenScope` 为字符串列表。
+任务 ID 在整个项目中唯一，格式与迭代 ID 相同。`priority` 为 `high`、`normal` 或 `low`；任务依赖必须存在且无环。`designRefs` 和 `acceptanceCriteria` 必须显式提供列表。可选 `scope`、`forbiddenScope` 为字符串列表。
 
-# `tasks.yaml`：模块任务索引
+# `tasks.yaml`：迭代任务索引
 
 运行时索引只保留任务 ID 和标题，不能重复保存状态、证据或任务正文。它与同目录的每一个任务文件必须一一对应：
 
 ```yaml
 schemaVersion: 1
-moduleId: core
+iterationId: core
 tasks:
   - id: CORE-001
     title: 实现接口
@@ -68,14 +68,14 @@ tasks:
 
 ```yaml
 schemaVersion: 1
-moduleId: core
+iterationId: core
 id: CORE-001
 title: 实现接口
 description: 实现并验证接口
 priority: normal
 dependencies: []
 designRefs:
-  - module: core
+  - iteration: core
     section: api
 acceptanceCriteria:
   - 接口按约定返回结果

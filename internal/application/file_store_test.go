@@ -11,16 +11,16 @@ import (
 
 func TestFileStorePersistsEachTaskIndependently(t *testing.T) {
 	root := t.TempDir()
-	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: core\n    name: Core\n    dependencies: []\n")
+	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations:\n  - id: core\n    name: Core\n    dependencies: []\n")
 	if _, err := Init(context.Background(), root, project); err != nil {
 		t.Fatal(err)
 	}
 	design := []byte("# Core\n\n## Task\n<!-- pcm:section=task -->\nBody\n")
-	tasks := []byte("schemaVersion: 1\nmoduleId: core\ntasks:\n  - id: T-1\n    title: task\n    description: task body\n    designRefs:\n      - module: core\n        section: task\n    acceptanceCriteria: []\n")
+	tasks := []byte("schemaVersion: 1\niterationId: core\ntasks:\n  - id: T-1\n    title: task\n    description: task body\n    designRefs:\n      - iteration: core\n        section: task\n    acceptanceCriteria: []\n")
 	if err := ImportModule(context.Background(), root, "core", design, tasks); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(root, ".project", "modules", "core", "task-T-1.yaml")
+	path := filepath.Join(root, ".project", "iterations", "core", "task-T-1.yaml")
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("independent task YAML was not created: %v", err)
 	}
@@ -44,11 +44,11 @@ func TestFileStorePersistsEachTaskIndependently(t *testing.T) {
 func TestBulkUpdateValidatesBeforeWriting(t *testing.T) {
 	root := t.TempDir()
 	ctx := context.Background()
-	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: core\n    name: Core\n    dependencies: []\n")
+	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations:\n  - id: core\n    name: Core\n    dependencies: []\n")
 	if _, err := Init(ctx, root, project); err != nil {
 		t.Fatal(err)
 	}
-	tasks := []byte("schemaVersion: 1\nmoduleId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n  - id: B\n    title: B\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
+	tasks := []byte("schemaVersion: 1\niterationId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n  - id: B\n    title: B\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
 	if err := ImportModule(ctx, root, "core", []byte("## X\n<!-- pcm:section=x -->\n"), tasks); err != nil {
 		t.Fatal(err)
 	}
@@ -73,11 +73,11 @@ func TestBulkUpdateValidatesBeforeWriting(t *testing.T) {
 func TestConcurrentClaimsAndSessionOwnership(t *testing.T) {
 	root := t.TempDir()
 	ctx := context.Background()
-	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: core\n    name: Core\n    dependencies: []\n")
+	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations:\n  - id: core\n    name: Core\n    dependencies: []\n")
 	if _, err := Init(ctx, root, project); err != nil {
 		t.Fatal(err)
 	}
-	tasks := []byte("schemaVersion: 1\nmoduleId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
+	tasks := []byte("schemaVersion: 1\niterationId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
 	if err := ImportModule(ctx, root, "core", []byte("## X\n<!-- pcm:section=x -->\n"), tasks); err != nil {
 		t.Fatal(err)
 	}

@@ -13,20 +13,20 @@ import (
 func TestFileQueriesAndNextAcrossPages(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
-	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: a\n    name: A\n    dependencies: []\n  - id: a-1\n    name: B\n    dependencies: [a]\n")
+	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations:\n  - id: a\n    name: A\n    dependencies: []\n  - id: a-1\n    name: B\n    dependencies: [a]\n")
 	if _, err := Init(ctx, root, project); err != nil {
 		t.Fatal(err)
 	}
 	design := []byte("## Task\n<!-- pcm:section=task -->\nbody\n")
 	var input string
-	input = "schemaVersion: 1\nmoduleId: a\ntasks:\n"
+	input = "schemaVersion: 1\niterationId: a\ntasks:\n"
 	for i := 0; i < 201; i++ {
 		input += fmt.Sprintf("  - id: T%03d\n    title: Task %d\n    description: body\n    priority: low\n    designRefs: []\n    acceptanceCriteria: []\n", i, i)
 	}
 	if err := ImportModule(ctx, root, "a", design, []byte(input)); err != nil {
 		t.Fatal(err)
 	}
-	other := "schemaVersion: 1\nmoduleId: a-1\ntasks:\n  - id: Z\n    title: High\n    description: body\n    priority: high\n    designRefs: []\n    acceptanceCriteria: []\n  - id: DEP\n    title: Dependent\n    description: body\n    dependencies: [Z]\n    designRefs: []\n    acceptanceCriteria: []\n  - id: REF\n    title: Missing ref\n    description: body\n    designRefs:\n      - module: a\n        section: absent\n    acceptanceCriteria: []\n"
+	other := "schemaVersion: 1\niterationId: a-1\ntasks:\n  - id: Z\n    title: High\n    description: body\n    priority: high\n    designRefs: []\n    acceptanceCriteria: []\n  - id: DEP\n    title: Dependent\n    description: body\n    dependencies: [Z]\n    designRefs: []\n    acceptanceCriteria: []\n  - id: REF\n    title: Missing ref\n    description: body\n    designRefs:\n      - iteration: a\n        section: absent\n    acceptanceCriteria: []\n"
 	if err := ImportModule(ctx, root, "a-1", design, []byte(other)); err != nil {
 		t.Fatal(err)
 	}

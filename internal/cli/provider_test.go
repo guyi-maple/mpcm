@@ -26,14 +26,14 @@ func TestONESProviderDoesNotFallBack(t *testing.T) {
 	out.Reset()
 	diag.Reset()
 	code = ExecuteWithInput([]string{"--root", root, "task", "list"}, strings.NewReader(""), &out, &diag)
-	if code == 0 || !strings.Contains(diag.String(), "refusing to use local task state") {
+	if code == 0 || !strings.Contains(diag.String(), ".mpcm-provider.yaml") {
 		t.Fatalf("fallback: %d %s", code, diag.String())
 	}
 }
 
 func TestONESDesignReadsCurrentWorkspace(t *testing.T) {
 	root := t.TempDir()
-	for _, dir := range []string{filepath.Join(root, ".mpcm-local"), filepath.Join(root, ".project", "modules", "core")} {
+	for _, dir := range []string{filepath.Join(root, ".mpcm-local"), filepath.Join(root, ".project", "iterations", "core")} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -41,11 +41,11 @@ func TestONESDesignReadsCurrentWorkspace(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".mpcm-local", "provider"), []byte("ones.cn"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".project", "modules", "core", "design.md"), []byte("## Design\n<!-- pcm:section=design -->\nbranch content\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".project", "iterations", "core", "design.md"), []byte("## Design\n<!-- pcm:section=design -->\nbranch content\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var out, diag bytes.Buffer
-	code := ExecuteWithInput([]string{"--root", root, "--format", "json", "module", "design", "core", "--full"}, strings.NewReader(""), &out, &diag)
+	code := ExecuteWithInput([]string{"--root", root, "--format", "json", "iteration", "design", "core", "--full"}, strings.NewReader(""), &out, &diag)
 	if code != 0 || !strings.Contains(out.String(), "branch content") {
 		t.Fatalf("%d %s %s", code, out.String(), diag.String())
 	}

@@ -11,7 +11,7 @@ name: 示例
 objective: 测试
 technology: {language: Go}
 constraints: []
-modules:
+iterations:
   - id: a
     name: 模块 A
     dependencies: []

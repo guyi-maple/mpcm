@@ -32,8 +32,8 @@ func TestClaimProcessHelper(t *testing.T) {
 func TestConcurrentProcessClaims(t *testing.T) {
 	root := t.TempDir()
 	ctx := context.Background()
-	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: core\n    name: Core\n    dependencies: []\n")
-	tasks := []byte("schemaVersion: 1\nmoduleId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
+	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations:\n  - id: core\n    name: Core\n    dependencies: []\n")
+	tasks := []byte("schemaVersion: 1\niterationId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
 	if _, err := Init(ctx, root, project); err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +67,8 @@ func TestConcurrentProcessClaims(t *testing.T) {
 func TestLeaseRecoveryRequiresExpiryAndInvalidatesOldSession(t *testing.T) {
 	root := t.TempDir()
 	ctx := context.Background()
-	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: core\n    name: Core\n    dependencies: []\n")
-	tasks := []byte("schemaVersion: 1\nmoduleId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
+	project := []byte("schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\niterations:\n  - id: core\n    name: Core\n    dependencies: []\n")
+	tasks := []byte("schemaVersion: 1\niterationId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n")
 	if _, err := Init(ctx, root, project); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestLeaseRecoveryRequiresExpiryAndInvalidatesOldSession(t *testing.T) {
 	if _, err = UpdateTasks(ctx, root, []UpdateRequest{{ID: "A", Status: "pending", Version: second.Version, Actor: "actor", SessionID: first.SessionID}}); !errors.Is(err, ErrLeaseConflict) {
 		t.Fatalf("old session: %v", err)
 	}
-	b, err := os.ReadFile(filepath.Join(root, ".project", "modules", "core", "task-A.yaml"))
+	b, err := os.ReadFile(filepath.Join(root, ".project", "iterations", "core", "task-A.yaml"))
 	if err != nil || !strings.Contains(string(b), second.SessionID) {
 		t.Fatalf("session not persisted: %v", err)
 	}

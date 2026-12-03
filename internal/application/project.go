@@ -75,7 +75,7 @@ func UpdateProject(ctx context.Context, root string, content []byte, expected st
 	}
 	for _, m := range prior.Modules {
 		if !have[m.ID] {
-			return p, fmt.Errorf("cannot remove module %s", m.ID)
+			return p, fmt.Errorf("cannot remove iteration %s", m.ID)
 		}
 	}
 	return p, repository.WriteFiles(root, map[string][]byte{filepath.Join(root, ".project", "project.yaml"): content})
