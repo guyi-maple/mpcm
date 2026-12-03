@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   test:
+    if: ${{ github.event.created && !github.event.deleted }}
     uses: ./.github/workflows/test.yml
   release:
     needs: test
