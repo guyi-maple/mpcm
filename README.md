@@ -138,6 +138,14 @@ mpcm state migrate
 
 命令会复制并验证现有 `.project`，在主 worktree 的 `.mpcm-state/` 下创建当前 Git 仓库的关联 worktree，并创建 `mpcm/state` 分支；原 `.project` 保留为备份。迁移后同一 Git 仓库的关联 worktree 自动访问这一共享目录和同一把本地锁。请将代码分支中已跟踪的 `.project` 移除，并加入忽略规则，避免旧副本误导开发者。不要删除共享目录中的 `.project/locks`，运行中的会话依赖它。
 
+新克隆仓库后，先在仓库目录连接远端状态，之后才能查看或同步进度：
+
+```bash
+mpcm state attach
+mpcm status
+mpcm sync
+```
+
 使用 `mpcm sync` 将共享状态提交并与 `origin` 的 `mpcm/state` 分支同步。同步只允许快进；远端分叉或推送失败时保留本地提交并报错，需要显式处理冲突。不会修改代码分支或其暂存区。另一台机器可运行 `mpcm state attach` 从已存在的远端状态分支创建本地共享副本；如果本地存在 `.project`，连接会拒绝执行；先备份并协调旧数据，避免遗漏本地修改。
 
 认证交给 Git 已配置的凭据助手或 SSH：在交互终端中，Git 可以调用凭据助手、系统认证窗口或提示输入；mpcm 不保存用户名或密码。没有交互终端时自动禁用提示，也可显式运行 `mpcm sync --no-interactive`，适合 Agent 和 CI。`mpcm sync --check` 只检查远端可读性、状态分支和凭据助手配置，不提交、fetch 或推送；它不能证明有推送权限。`--check` 可与 `--no-interactive` 组合。第三方凭据助手应遵守 Git 的非交互配置。

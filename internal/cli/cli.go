@@ -118,6 +118,15 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		}
 		dir, err := workspace.Discover(root, cwd)
 		if err != nil {
+			searchFrom := cwd
+			if root != "" {
+				searchFrom = root
+			}
+			if errors.Is(err, os.ErrNotExist) {
+				if _, e := workspace.SharedRoot(searchFrom); e == nil {
+					return fmt.Errorf("shared state is not configured; run 'mpcm state attach' to connect to origin/mpcm/state, or initialize a project first")
+				}
+			}
 			return err
 		}
 		sharedFrom := cwd
