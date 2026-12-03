@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/spf13/cobra"
@@ -10,9 +11,12 @@ import (
 	"mpcm/internal/application"
 	"mpcm/internal/domain"
 	"mpcm/internal/output"
+	"mpcm/internal/provider"
+	"mpcm/internal/provider/ones"
 	"mpcm/internal/workspace"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -70,6 +74,154 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			return output.WriteText(stdout, data)
 		}
 		return output.Write(stdout, output.Response{OK: true, Data: data})
+	}
+	// 连接配置属于当前代码工作区，而不是共享状态 worktree。
+	providerRoot := func() (string, error) {
+		start := root
+		if start == "" {
+			var err error
+			start, err = os.Getwd()
+			if err != nil {
+				return "", err
+			}
+		}
+		start, err := filepath.Abs(start)
+		if err != nil {
+			return "", err
+		}
+		for {
+			if _, err := os.Stat(filepath.Join(start, ".mpcm-local", "provider")); err == nil {
+				return start, nil
+			}
+			if _, err := os.Stat(filepath.Join(start, ".mpcm-provider.yaml")); err == nil {
+				return start, nil
+			} else if !os.IsNotExist(err) {
+				return "", err
+			}
+			if _, err := os.Stat(filepath.Join(start, ".git")); err == nil {
+				return start, nil
+			}
+			if _, err := os.Stat(filepath.Join(start, ".project", "project.yaml")); err == nil {
+				return start, nil
+			}
+			if root != "" {
+				return start, nil
+			}
+			parent := filepath.Dir(start)
+			if parent == start {
+				return start, nil
+			}
+			start = parent
+		}
+	}
+	providerCmd := &cobra.Command{Use: "provider", Short: "Inspect the configured provider"}
+	providerCmd.AddCommand(&cobra.Command{Use: "show", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		name, err := provider.Selected(dir)
+		if err != nil {
+			return err
+		}
+		return write(map[string]string{"provider": name})
+	}})
+	providerCmd.AddCommand(&cobra.Command{Use: "tools [NAME]", Short: "Inspect ONES MCP tools and their input schemas", Args: cobra.MaximumNArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		items, err := provider.Tools(c.Context(), dir)
+		if err != nil {
+			return err
+		}
+		if len(args) == 0 {
+			return write(items)
+		}
+		for _, item := range items {
+			if item.Name == args[0] {
+				return write(item)
+			}
+		}
+		return fmt.Errorf("MCP tool %q not found", args[0])
+	}})
+	providerCmd.AddCommand(&cobra.Command{Use: "projects [QUERY]", Short: "Search ONES projects (up to 50 results)", Args: cobra.MaximumNArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		query := ""
+		if len(args) > 0 {
+			query = args[0]
+		}
+		result, err := provider.SearchProjects(c.Context(), dir, query)
+		if err != nil {
+			return err
+		}
+		var value any
+		if err := json.Unmarshal(result, &value); err != nil {
+			return err
+		}
+		return write(value)
+	}})
+	providerCmd.AddCommand(&cobra.Command{Use: "select-project ID", Short: "Select an ONES project for this branch", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		if err := provider.SelectProject(c.Context(), dir, args[0]); err != nil {
+			return err
+		}
+		return write(map[string]string{"projectID": args[0]})
+	}})
+	providerCmd.AddCommand(&cobra.Command{Use: "fields PROJECT-ID", Short: "Inspect ONES project fields", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		data, err := provider.ProjectFields(c.Context(), dir, args[0])
+		if err != nil {
+			return err
+		}
+		var result any
+		if err = json.Unmarshal(data, &result); err != nil {
+			return err
+		}
+		return write(result)
+	}})
+
+	cmd.AddCommand(providerCmd)
+	connectCmd := &cobra.Command{Use: "connect PROVIDER", Short: "Connect and select a provider", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		if err := provider.Connect(c.Context(), dir, args[0], c.InOrStdin(), c.ErrOrStderr(), isTerminal(c.InOrStdin())); err != nil {
+			return err
+		}
+		return write(map[string]string{"provider": args[0]})
+	}}
+	cmd.AddCommand(connectCmd)
+	preRun := cmd.PersistentPreRunE
+	cmd.PersistentPreRunE = func(c *cobra.Command, args []string) error {
+		if err := preRun(c, args); err != nil {
+			return err
+		}
+		if c.Parent() == providerCmd || c == providerCmd || c == connectCmd || c.Name() == "version" || c.Name() == "help" || c.Name() == "completion" {
+			return nil
+		}
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		name, err := provider.Selected(dir)
+		if err != nil {
+			return err
+		}
+		if name == "ones.cn" && c.CommandPath() != "mpcm module design" && c.CommandPath() != "mpcm task get" && c.CommandPath() != "mpcm task workflows" && c.CommandPath() != "mpcm task context" && c.CommandPath() != "mpcm task refs-set" && c.CommandPath() != "mpcm task renew" && c.CommandPath() != "mpcm task transition" && c.CommandPath() != "mpcm task claim" {
+			return fmt.Errorf("ONES provider is not yet connected to command %s; refusing to use local task state", c.CommandPath())
+		}
+		return nil
 	}
 	sharedCmd := &cobra.Command{Use: "state", Short: "Manage shared project state"}
 	sharedCmd.AddCommand(&cobra.Command{Use: "migrate", Short: "Copy local project data into shared state", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
@@ -322,7 +474,22 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err != nil {
 			return err
 		}
-		dir, err := workspace.Discover(root, cwd)
+		providerDir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		name, err := provider.Selected(providerDir)
+		if err != nil {
+			return err
+		}
+		dir := providerDir
+		if name == "ones.cn" {
+			if !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`).MatchString(args[0]) {
+				return fmt.Errorf("invalid module ID")
+			}
+		} else {
+			dir, err = workspace.Discover(root, cwd)
+		}
 		if err != nil {
 			return err
 		}
@@ -448,6 +615,21 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	list.Flags().StringVar(&taskStatus, "status", "", "task status")
 	task.AddCommand(list)
 	task.AddCommand(&cobra.Command{Use: "get ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		providerDir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		name, err := provider.Selected(providerDir)
+		if err != nil {
+			return err
+		}
+		if name == "ones.cn" {
+			item, err := provider.Issue(c.Context(), providerDir, args[0])
+			if err != nil {
+				return err
+			}
+			return write(item)
+		}
 		dir, err := workspaceRoot()
 		if err != nil {
 			return err
@@ -458,6 +640,74 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		}
 		return write(result)
 	}})
+	task.AddCommand(&cobra.Command{Use: "workflows ID", Short: "Inspect available ONES workflows", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		name, err := provider.Selected(dir)
+		if err != nil {
+			return err
+		}
+		if name != "ones.cn" {
+			return fmt.Errorf("workflows requires ONES provider")
+		}
+		raw, err := provider.IssueWorkflows(c.Context(), dir, args[0])
+		if err != nil {
+			return err
+		}
+		var result any
+		if err = json.Unmarshal(raw, &result); err != nil {
+			return err
+		}
+		return write(result)
+	}})
+	var refsFile, expectedDescription string
+	refsSet := &cobra.Command{Use: "refs-set ID", Short: "Update ONES design references", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		name, err := provider.Selected(dir)
+		if err != nil {
+			return err
+		}
+		if name != "ones.cn" {
+			return fmt.Errorf("refs-set requires ONES provider")
+		}
+		var r io.Reader
+		if refsFile == "-" {
+			r = c.InOrStdin()
+		} else {
+			f, err := os.Open(refsFile)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			r = f
+		}
+		data, err := io.ReadAll(io.LimitReader(r, domain.MaxInputBytes+1))
+		if err != nil {
+			return err
+		}
+		if len(data) > domain.MaxInputBytes {
+			return fmt.Errorf("reference file too large")
+		}
+		var refs []ones.DesignRef
+		if err = json.Unmarshal(data, &refs); err != nil || refs == nil {
+			return fmt.Errorf("reference file must be a JSON array")
+		}
+		result, err := provider.WriteIssueRefs(c.Context(), dir, args[0], expectedDescription, refs)
+		if err != nil {
+			return err
+		}
+		return write(result)
+	}}
+	refsSet.Flags().StringVar(&refsFile, "file", "", "JSON design references file or -")
+	refsSet.Flags().StringVar(&expectedDescription, "expected-description-hash", "", "description hash from task get")
+	_ = refsSet.MarkFlagRequired("file")
+	_ = refsSet.MarkFlagRequired("expected-description-hash")
+	task.AddCommand(refsSet)
 	var nextModule string
 	next := &cobra.Command{Use: "next", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
 		dir, err := workspaceRoot()
@@ -477,9 +727,56 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	next.Flags().StringVar(&nextModule, "module", "", "module ID")
 	task.AddCommand(next)
 	var actor, reason, session string
+	var claimWorkflow string
 	var lease time.Duration
 	var expectedVersion int
+	var transitionWorkflow, transitionActor, transitionSession string
+	var transitionVersion int
+	transition := &cobra.Command{Use: "transition ID", Short: "Execute an ONES workflow under an active lease", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		name, err := provider.Selected(dir)
+		if err != nil {
+			return err
+		}
+		if name != "ones.cn" {
+			return fmt.Errorf("transition requires ONES provider")
+		}
+		result, err := provider.TransitionIssue(c.Context(), dir, args[0], transitionWorkflow, transitionActor, transitionSession, transitionVersion)
+		if err != nil {
+			return err
+		}
+		return write(result)
+	}}
+	transition.Flags().StringVar(&transitionWorkflow, "workflow", "", "executable workflow ID")
+	transition.Flags().StringVar(&transitionActor, "actor", "", "lease owner")
+	transition.Flags().StringVar(&transitionSession, "session", "", "lease session")
+	transition.Flags().IntVar(&transitionVersion, "expected-version", 0, "lease version")
+	for _, flag := range []string{"workflow", "actor", "session", "expected-version"} {
+		_ = transition.MarkFlagRequired(flag)
+	}
+	task.AddCommand(transition)
 	claim := &cobra.Command{Use: "claim ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		providerDir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		name, err := provider.Selected(providerDir)
+		if err != nil {
+			return err
+		}
+		if name == "ones.cn" {
+			change, err := provider.ClaimIssue(c.Context(), providerDir, args[0], actor, claimWorkflow, lease)
+			if err != nil {
+				return err
+			}
+			return write(change)
+		}
+		if claimWorkflow != "" {
+			return fmt.Errorf("--workflow is only supported by ONES provider")
+		}
 		dir, err := workspaceRoot()
 		if err != nil {
 			return err
@@ -492,6 +789,7 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}}
 	claim.Flags().StringVar(&actor, "actor", "", "actor ID")
 	claim.Flags().DurationVar(&lease, "lease", 30*time.Minute, "lease duration")
+	claim.Flags().StringVar(&claimWorkflow, "workflow", "", "ONES workflow ID to enter development")
 	_ = claim.MarkFlagRequired("actor")
 	task.AddCommand(claim)
 	var assignee string
@@ -509,6 +807,21 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	_ = assign.MarkFlagRequired("user")
 	task.AddCommand(assign)
 	renew := &cobra.Command{Use: "renew ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		providerDir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		name, err := provider.Selected(providerDir)
+		if err != nil {
+			return err
+		}
+		if name == "ones.cn" {
+			change, err := provider.RenewIssueLease(c.Context(), providerDir, args[0], actor, session, expectedVersion, lease)
+			if err != nil {
+				return err
+			}
+			return write(change)
+		}
 		dir, err := workspaceRoot()
 		if err != nil {
 			return err
@@ -588,6 +901,24 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	var manifestFile string
 	var reuseKnown bool
 	contextCmd := &cobra.Command{Use: "context ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		providerDir, err := providerRoot()
+		if err != nil {
+			return err
+		}
+		name, err := provider.Selected(providerDir)
+		if err != nil {
+			return err
+		}
+		if name == "ones.cn" {
+			if manifestFile != "" || reuseKnown {
+				return fmt.Errorf("ONES provider 暂不支持增量上下文")
+			}
+			data, err := provider.IssueContext(c.Context(), providerDir, args[0], maxTokens)
+			if err != nil {
+				return err
+			}
+			return write(data)
+		}
 		dir, err := workspaceRoot()
 		if err != nil {
 			return err

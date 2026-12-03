@@ -186,3 +186,25 @@ go build -o mpcm.exe ./cmd/mpcm
 运行 `mpcm user set alice` 设置当前工作区的本地用户 ID，使用 `mpcm user show` 查看。信息保存在 `.project/locks/current-user.json`，由该目录的 Git 忽略规则排除，不随共享状态同步；清理锁目录会删除该信息。用户 ID 是本地声明，不是身份认证。
 
 任务 YAML 可以添加 `assignee: alice`；已有待领取任务可运行 `mpcm task assign TASK-ID --user alice` 设置，传入 `--user ""` 清除。领取有执行人的任务时，本地用户 ID 必须与 `assignee` 完全一致；无执行人的任务不受此限制。`--actor` 仍是会话租约的标识，与当前用户 ID 分开使用。
+
+### Provider 连接（开发中）
+
+`mpcm connect file` 选择现有文件 provider；`mpcm connect ones.cn` 委托 ONES provider 检查其配置，然后保存选择。选择记录保存在当前工作区的 `.mpcm-local/provider`，目录中的忽略规则使它不随 Git 提交；没有记录时默认使用 `file`。`mpcm provider show` 显示当前选择。连接失败不会改变已有选择。
+
+首次执行 `mpcm connect ones.cn` 时使用默认 MCP 地址 `https://mcp.ones.cn/mcp`，提示输入 ONES 的 MCP 手工 token（并非 OpenAPI token），然后通过 MCP 初始化和工具列表验证连接，搜索并选择项目，并自动匹配语义明确的所属模块和开始前置依赖字段；设计引用和验收条件没有可靠的内置对应字段时保持未映射。token 输入不回显，保存在 `~/.mpcm/provider/ones-mcp.token`；连接配置保存在当前工作区的 `.mpcm-provider.yaml`。已有配置或 token 会复用。MCP 服务地址及手工 token 的获取方式见 ONES 个人中心与 MCP 管理入口；当前只支持手工 token，尚不支持 OAuth 浏览器授权。
+
+ONES 任务命令、项目选择及当前分支设计管理仍在开发中；选择 ONES 后，尚未接通的命令会报错，避免误用本地任务状态。旧的 OpenAPI 项目配置不会自动迁移；请备份旧配置后重新连接。
+
+连接后可用 `mpcm provider tools NAME --format json` 查看 ONES MCP 工具的实时参数定义，或用 `mpcm provider projects [关键词] --format json` 只读搜索项目。ONES 服务每次最多返回 50 个项目；结果过多时请增加关键词。
+
+在 ONES 模式下，可先运行 `mpcm provider projects [关键词] --format json`，再用 `mpcm provider select-project 项目ID` 选择项目；选择前会通过 MCP 验证项目可访问，项目 ID 存在当前工作区的 `.mpcm-provider.yaml`。`mpcm module design 模块ID --full` 在 ONES 模式下读取当前工作区的 `.project/modules/模块ID/design.md`，可随当前代码分支管理。ONES 任务上下文及状态命令仍未接入。
+
+重新运行 `mpcm connect ones.cn` 可重新选择项目并匹配默认字段；向导未完成前不会修改已有项目配置。ONES 模式的 `mpcm module design` 读取当前工作区的设计文件；相应文件需要由 Git 跟踪才能随分支切换。
+
+ONES 模式下，`mpcm task get 工作项UUID --format json` 读取工作项和章节引用，`mpcm task workflows 工作项UUID --format json` 查询当前可执行工作流。`mpcm task context 工作项UUID` 组装当前任务、直接依赖和当前工作区的设计章节；缺少引用区块或可解析的依赖字段时会拒绝声称上下文完整。目前依赖只接受 UUID 字符串数组，不支持增量上下文。
+
+使用 `mpcm task refs-set 工作项UUID --file refs.json --expected-description-hash HASH` 修改描述中的章节引用；哈希来自 `task get`。写前比较并写后复核，无法无损保留的富文本会被拒绝。`refs.json` 是形如 `[{"module":"core","section":"intro"}]` 的 JSON 数组。
+
+使用 `mpcm task claim 工作项UUID --actor 名称 --workflow 工作流ID` 领取，工作流 ID 从 `task workflows` 查询。当前只接受从“待处理”“未进行”或“未开始”进入“开发中”或“进行中”的工作流；依赖任务必须处于“开发完成”。领取要求描述中已有章节引用区块、依赖字段可解析、当前 ONES 用户与指定负责人一致。后续使用 `task renew` 续租，或使用 `task transition 工作项UUID --workflow 工作流ID --actor 名称 --session 会话ID --expected-version 版本` 流转。流转前校验租约及上下文哈希；目标为“开发完成”时租约到期。一次 ONES 工作流请求同时提交状态和租约字段，实际是否可写受工作流和 ONES 权限限制。
+
+所有 ONES 读取后写入检查均为非原子操作，不保证跨机器互斥；请求超时或结果未知时请先重新读取，勿自动重试。当前实现基于模拟 MCP 响应测试，尚未对真实 ONES 工作项执行写操作验证。`task update`、批量操作及其他尚未实现的 ONES 命令仍会拒绝执行。
