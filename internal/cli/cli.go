@@ -13,6 +13,7 @@ import (
 	"mpcm/internal/workspace"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -335,6 +336,21 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	designCmd.Flags().BoolVar(&sections, "sections", false, "list sections")
 	designCmd.Flags().BoolVar(&full, "full", false, "read complete design")
 	module.AddCommand(designCmd)
+	module.AddCommand(&cobra.Command{Use: "hashes MODULE", Short: "Show current design and task definition hashes", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		dir, err := workspace.Discover(root, cwd)
+		if err != nil {
+			return err
+		}
+		result, err := application.ReadModuleHashes(context.Background(), dir, args[0])
+		if err != nil {
+			return err
+		}
+		return write(result)
+	}})
 	var replaceDesign, replaceTasks, designHash, tasksHash string
 	replaceCmd := &cobra.Command{Use: "replace-design MODULE", Short: "Replace a module design and task references", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		if replaceDesign == "-" && replaceTasks == "-" {
@@ -391,6 +407,30 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		}
 		return workspace.Discover(root, cwd)
 	}
+	userCmd := &cobra.Command{Use: "user", Short: "Manage the local current user"}
+	userCmd.AddCommand(&cobra.Command{Use: "set ID", Short: "Set the current user ID", Args: cobra.MinimumNArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		id := strings.Join(args, " ")
+		if err = application.SetCurrentUser(context.Background(), dir, id); err != nil {
+			return err
+		}
+		return write(application.CurrentUser{ID: id})
+	}})
+	userCmd.AddCommand(&cobra.Command{Use: "show", Short: "Show the current user ID", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		user, err := application.GetCurrentUser(context.Background(), dir)
+		if err != nil {
+			return err
+		}
+		return write(user)
+	}})
+	cmd.AddCommand(userCmd)
 	var taskModule, taskStatus string
 	task := &cobra.Command{Use: "task", Short: "Inspect project tasks"}
 	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
@@ -454,6 +494,20 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	claim.Flags().DurationVar(&lease, "lease", 30*time.Minute, "lease duration")
 	_ = claim.MarkFlagRequired("actor")
 	task.AddCommand(claim)
+	var assignee string
+	assign := &cobra.Command{Use: "assign ID", Short: "Set or clear the assignee of a pending task", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+		dir, err := workspaceRoot()
+		if err != nil {
+			return err
+		}
+		if err = application.AssignTask(context.Background(), dir, args[0], assignee); err != nil {
+			return err
+		}
+		return write(map[string]string{"task": args[0], "assignee": assignee})
+	}}
+	assign.Flags().StringVar(&assignee, "user", "", "user ID (empty clears the assignee)")
+	_ = assign.MarkFlagRequired("user")
+	task.AddCommand(assign)
 	renew := &cobra.Command{Use: "renew ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		dir, err := workspaceRoot()
 		if err != nil {

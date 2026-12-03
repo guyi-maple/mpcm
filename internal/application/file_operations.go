@@ -13,6 +13,7 @@ import (
 	"mpcm/internal/domain"
 	"mpcm/internal/output"
 	"mpcm/internal/repository"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -62,6 +63,15 @@ func Claim(ctx context.Context, root, id, actor string, lease time.Duration) (Ta
 	t, ok := m[id]
 	if !ok {
 		return TaskChange{}, fmt.Errorf("task not found: %s", id)
+	}
+	if t.Assignee != "" {
+		user, err := readCurrentUser(root)
+		if err != nil {
+			return TaskChange{}, fmt.Errorf("task %s requires current user %q: %w", id, t.Assignee, err)
+		}
+		if user != t.Assignee {
+			return TaskChange{}, fmt.Errorf("task %s is assigned to %q; current user is %q", id, t.Assignee, user)
+		}
 	}
 	if !ready(t, m, sec) {
 		return TaskChange{}, ErrNotReady
@@ -518,8 +528,165 @@ func BuildContextIncremental(ctx context.Context, root, id string, max int, know
 	}
 	return o, nil
 }
+
+type ModuleHashes struct {
+	DesignHash string `json:"designHash"`
+	TasksHash  string `json:"tasksHash"`
+}
+
+func moduleHashes(root, module string) (ModuleHashes, []domain.StoredTask, error) {
+	design, err := repository.ReadDesignFile(root, module)
+	if err != nil {
+		return ModuleHashes{}, nil, err
+	}
+	old, err := repository.ReadModuleTasks(root, module)
+	if err != nil {
+		return ModuleHashes{}, nil, err
+	}
+	defs := domain.TaskFile{SchemaVersion: 1, ModuleID: module, Tasks: []domain.Task{}}
+	for _, t := range old {
+		defs.Tasks = append(defs.Tasks, t.Task)
+	}
+	canonical, err := yaml.Marshal(defs)
+	if err != nil {
+		return ModuleHashes{}, nil, err
+	}
+	return ModuleHashes{repository.Hash(design), repository.Hash(canonical)}, old, nil
+}
+
+func ReadModuleHashes(ctx context.Context, root, module string) (ModuleHashes, error) {
+	s, err := repository.OpenFileSession(ctx, root)
+	if err != nil {
+		return ModuleHashes{}, err
+	}
+	defer s.Close()
+	hashes, _, err := moduleHashes(root, module)
+	return hashes, err
+}
+
 func ReplaceDesign(ctx context.Context, root, module string, design, tasks []byte, designHash, tasksHash string) error {
-	return fmt.Errorf("replace-design is not supported during file-store migration")
+	if len(design) > domain.MaxInputBytes {
+		return fmt.Errorf("design file too large")
+	}
+	tf, err := domain.ParseTasks(tasks)
+	if err != nil {
+		return err
+	}
+	if tf.ModuleID != module {
+		return fmt.Errorf("module id mismatch")
+	}
+	sections, err := pcmcontext.Sections(design)
+	if err != nil {
+		return err
+	}
+	s, err := repository.OpenFileSession(ctx, root)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	hashes, old, err := moduleHashes(root, module)
+	if err != nil {
+		return err
+	}
+	byID := map[string]domain.StoredTask{}
+	for _, t := range old {
+		byID[t.ID] = t
+	}
+	if designHash != hashes.DesignHash || tasksHash != hashes.TasksHash {
+		return ErrConflict
+	}
+	if len(tf.Tasks) != len(old) {
+		return fmt.Errorf("replacement must preserve task IDs")
+	}
+	all, err := repository.AllTasks(root)
+	if err != nil {
+		return err
+	}
+	newTasks := map[string]domain.Task{}
+	for _, t := range tf.Tasks {
+		previous, ok := byID[t.ID]
+		if !ok {
+			return fmt.Errorf("replacement must preserve task IDs")
+		}
+		priorDefinition := previous.Task
+		priorDefinition.DesignRefs = t.DesignRefs
+		priorBytes, err := yaml.Marshal(priorDefinition)
+		if err != nil {
+			return err
+		}
+		newBytes, err := yaml.Marshal(t)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(priorBytes, newBytes) {
+			return fmt.Errorf("replacement may only change design references for task %s", t.ID)
+		}
+		newTasks[t.ID] = t
+	}
+	ids := map[string]bool{}
+	for _, sec := range sections {
+		ids[sec.ID] = true
+	}
+	for _, stored := range all {
+		t := stored.Task
+		if stored.ModuleID == module {
+			t = newTasks[t.ID]
+		}
+		for _, ref := range t.DesignRefs {
+			if ref.Module == module {
+				if !ids[ref.Section] {
+					return fmt.Errorf("unresolved design reference %s/%s", module, ref.Section)
+				}
+			} else {
+				b, e := repository.ReadDesignFile(root, ref.Module)
+				if e != nil {
+					return e
+				}
+				ss, e := pcmcontext.Sections(b)
+				if e != nil {
+					return e
+				}
+				found := false
+				for _, sec := range ss {
+					if sec.ID == ref.Section {
+						found = true
+					}
+				}
+				if !found {
+					return fmt.Errorf("unresolved design reference %s/%s", ref.Module, ref.Section)
+				}
+			}
+		}
+		for _, dep := range t.Dependencies {
+			found := false
+			for _, other := range all {
+				if other.ID == dep {
+					found = true
+				}
+			}
+			if !found {
+				return fmt.Errorf("unresolved task dependency %s", dep)
+			}
+		}
+	}
+	index := repository.TaskIndex{SchemaVersion: 1, ModuleID: module, Tasks: []repository.TaskIndexItem{}}
+	files := map[string][]byte{filepath.Join(repository.ModuleDir(root, module), "design.md"): design}
+	for _, t := range tf.Tasks {
+		st := byID[t.ID]
+		st.Task = t
+		b, e := yaml.Marshal(st)
+		if e != nil {
+			return e
+		}
+		files[repository.TaskPath(root, module, t.ID)] = b
+		index.Tasks = append(index.Tasks, repository.TaskIndexItem{ID: t.ID, Title: t.Title})
+	}
+	b, err := yaml.Marshal(index)
+	if err != nil {
+		return err
+	}
+	files[filepath.Join(repository.ModuleDir(root, module), "tasks.yaml")] = b
+	return repository.WriteFiles(root, files)
 }
 func Validate(ctx context.Context, root string) error {
 	s, err := repository.OpenFileSession(ctx, root)

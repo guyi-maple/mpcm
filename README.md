@@ -34,7 +34,7 @@ flowchart TD
 | 项目初始化、查看和更新；模块列表与导入 | 已实现 | 导入使用操作日志恢复中断的多文件写入 |
 | 任务查询、状态更新、批量更新和项目状态汇总 | 已实现 | 支持分页、版本检查与多文件操作恢复；冲突需显式处理 |
 | 任务依赖、下一任务、领取与回收 | 已实现 | 同一工作区支持领取、续租、会话校验和过期回收；不同工作区不共享锁 |
-| 设计章节读取、完整设计替换、任务上下文 | 部分实现 | 支持读取章节、组装上下文及校验哈希；设计替换未实现 |
+| 设计章节读取、完整设计替换、任务上下文 | 部分实现 | 支持读取章节、组装上下文、校验哈希及完整设计替换 |
 | 安装 skill、macOS / Linux / Windows 发布包 | 已实现 | 发布由推送 Git 标签触发，提供 amd64 和 arm64 包；Windows 另提供图形安装程序 |
 | 关键词搜索、增量上下文、输出统计 | 已实现 | 搜索分页；仅在显式确认且章节哈希匹配时省略旧内容 |
 | 章节局部修改、任务新增 | 未实现 | 计划中的功能 |
@@ -176,3 +176,13 @@ go build -o mpcm.exe ./cmd/mpcm
 ## 许可证
 
 [MIT License](LICENSE)
+
+### 替换模块设计
+
+使用 `mpcm module hashes MODULE --format json` 获取当前 `designHash` 和 `tasksHash`，再运行 `mpcm module replace-design MODULE --design design.md --tasks tasks.yaml --expected-design-hash HASH --expected-tasks-hash HASH`。任务文件采用导入时的完整任务定义格式；替换必须保留全部任务 ID，且只允许修改 `designRefs`。命令检查所有任务的设计引用，并保留任务状态；哈希过期时拒绝写入。任务定义哈希不包含运行状态。
+
+### 当前用户与任务执行人
+
+运行 `mpcm user set alice` 设置当前工作区的本地用户 ID，使用 `mpcm user show` 查看。信息保存在 `.project/locks/current-user.json`，由该目录的 Git 忽略规则排除，不随共享状态同步；清理锁目录会删除该信息。用户 ID 是本地声明，不是身份认证。
+
+任务 YAML 可以添加 `assignee: alice`；已有待领取任务可运行 `mpcm task assign TASK-ID --user alice` 设置，传入 `--user ""` 清除。领取有执行人的任务时，本地用户 ID 必须与 `assignee` 完全一致；无执行人的任务不受此限制。`--actor` 仍是会话租约的标识，与当前用户 ID 分开使用。

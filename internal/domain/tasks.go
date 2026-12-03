@@ -18,6 +18,7 @@ type Task struct {
 	Title              string      `yaml:"title" json:"title"`
 	Description        string      `yaml:"description" json:"description"`
 	Priority           string      `yaml:"priority" json:"priority"`
+	Assignee           string      `yaml:"assignee,omitempty" json:"assignee,omitempty"`
 	Dependencies       []string    `yaml:"dependencies" json:"dependencies"`
 	DesignRefs         []DesignRef `yaml:"designRefs" json:"designRefs"`
 	Scope              []string    `yaml:"scope,omitempty" json:"scope,omitempty"`
@@ -91,7 +92,7 @@ func ParseTasks(data []byte) (TaskFile, error) {
 		if err := requireKeys(item, "id", "title", "description", "designRefs", "acceptanceCriteria"); err != nil {
 			return result, err
 		}
-		for _, key := range []string{"id", "title", "description", "priority"} {
+		for _, key := range []string{"id", "title", "description", "priority", "assignee"} {
 			v := mappingValue(item, key)
 			if v != nil {
 				if err := stringNode(v); err != nil {
@@ -143,6 +144,9 @@ func ParseTasks(data []byte) (TaskFile, error) {
 		task := &result.Tasks[i]
 		if !validID.MatchString(task.ID) || strings.TrimSpace(task.Title) == "" || strings.TrimSpace(task.Description) == "" {
 			return result, fmt.Errorf("invalid task id, title or description")
+		}
+		if task.Assignee != strings.TrimSpace(task.Assignee) {
+			return result, fmt.Errorf("invalid assignee for %s", task.ID)
 		}
 		if seen[task.ID] {
 			return result, fmt.Errorf("duplicate task %s", task.ID)
