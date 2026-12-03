@@ -2,6 +2,8 @@ package application
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,19 +69,59 @@ func Claim(ctx context.Context, root, id, actor string, lease time.Duration) (Ta
 	if !ready(t, m, sec) {
 		return TaskChange{}, ErrNotReady
 	}
+	token := make([]byte, 16)
+	if _, err := rand.Read(token); err != nil {
+		return TaskChange{}, err
+	}
 	t.State.Status = "running"
 	t.State.Version++
 	t.State.Owner = actor
-	t.State.SessionID = fmt.Sprintf("%x", time.Now().UnixNano())
+	t.State.SessionID = hex.EncodeToString(token)
 	t.State.LeaseUntil = time.Now().UTC().Add(lease).Format(time.RFC3339Nano)
 	t.State.UpdatedAt = nowUTC()
 	t.State.AcceptedContextHash = ctxHash(root, t, all)
 	return TaskChange{t.ID, t.State.Status, t.State.Version, t.State.LeaseUntil, t.State.AcceptedContextHash, t.State.SessionID}, repository.WriteTask(root, t)
 }
-func Renew(ctx context.Context, root, id, actor string, version int, lease time.Duration) (TaskChange, error) {
-	return TaskChange{}, fmt.Errorf("renew requires session ID; use task update")
+func Renew(ctx context.Context, root, id, actor, session string, version int, lease time.Duration) (TaskChange, error) {
+	if strings.TrimSpace(actor) == "" || session == "" || lease <= 0 || lease > 24*time.Hour {
+		return TaskChange{}, fmt.Errorf("invalid actor, session or lease")
+	}
+	lock, err := repository.OpenFileSession(ctx, root)
+	if err != nil {
+		return TaskChange{}, err
+	}
+	defer lock.Close()
+	all, err := repository.AllTasks(root)
+	if err != nil {
+		return TaskChange{}, err
+	}
+	for _, t := range all {
+		if t.ID != id {
+			continue
+		}
+		if t.State.Version != version {
+			return TaskChange{}, &VersionConflict{t.State.Version}
+		}
+		if !ownsActiveLease(t, actor, session) {
+			return TaskChange{}, ErrLeaseConflict
+		}
+		t.State.Version++
+		t.State.UpdatedAt = nowUTC()
+		t.State.LeaseUntil = time.Now().UTC().Add(lease).Format(time.RFC3339Nano)
+		return TaskChange{ID: id, Status: t.State.Status, Version: t.State.Version, LeaseUntil: t.State.LeaseUntil, SessionID: t.State.SessionID}, repository.WriteTask(root, t)
+	}
+	return TaskChange{}, fmt.Errorf("task not found: %s", id)
+}
+
+// 过期租约不能继续修改，必须显式回收，避免误把旧会话当作仍有效。
+func ownsActiveLease(t domain.StoredTask, actor, session string) bool {
+	until, err := time.Parse(time.RFC3339Nano, t.State.LeaseUntil)
+	return (t.State.Status == "running" || t.State.Status == "review") && err == nil && until.After(time.Now()) && t.State.Owner == actor && t.State.SessionID != "" && t.State.SessionID == session
 }
 func RecoverTask(ctx context.Context, root, id, actor, reason string) (TaskChange, error) {
+	if strings.TrimSpace(actor) == "" || strings.TrimSpace(reason) == "" {
+		return TaskChange{}, fmt.Errorf("actor and reason required")
+	}
 	s, e := repository.OpenFileSession(ctx, root)
 	if e != nil {
 		return TaskChange{}, e
@@ -92,7 +134,7 @@ func RecoverTask(ctx context.Context, root, id, actor, reason string) (TaskChang
 	for _, t := range all {
 		if t.ID == id {
 			u, x := time.Parse(time.RFC3339Nano, t.State.LeaseUntil)
-			if t.State.Status != "running" || x != nil || u.After(time.Now()) {
+			if (t.State.Status != "running" && t.State.Status != "review") || x != nil || u.After(time.Now()) {
 				return TaskChange{}, ErrLeaseConflict
 			}
 			t.State.Status = "pending"
@@ -114,30 +156,73 @@ type NextResult struct {
 }
 
 func NextTasks(ctx context.Context, root, module string, limit int) (NextResult, error) {
-	p, e := ListTasks(ctx, root, module, "pending", 200, "")
+	if limit < 1 || limit > 200 {
+		return NextResult{}, fmt.Errorf("invalid limit")
+	}
+	s, e := repository.OpenFileSession(ctx, root)
 	if e != nil {
 		return NextResult{}, e
 	}
+	defer s.Close()
+	all, sections, e := load(root)
+	if e != nil {
+		return NextResult{}, e
+	}
+	byID := taskMap(all)
+	candidates := []domain.StoredTask{}
 	r := NextResult{Items: []TaskSummary{}, BlockedReasons: map[string]int{"dependencies": 0, "references": 0}}
-	for _, x := range p.Items {
-		if x.Ready {
-			r.Items = append(r.Items, x)
-		} else {
+	for _, t := range all {
+		if t.State.Status != "pending" || (module != "" && t.ModuleID != module) {
+			continue
+		}
+		depsOK, refsOK := true, true
+		for _, d := range t.Dependencies {
+			dep, ok := byID[d]
+			if !ok || dep.State.Status != "completed" {
+				depsOK = false
+			}
+		}
+		for _, ref := range t.DesignRefs {
+			if !sections[ref.Module+"/"+ref.Section] {
+				refsOK = false
+			}
+		}
+		if !depsOK {
 			r.BlockedReasons["dependencies"]++
 		}
+		if !refsOK {
+			r.BlockedReasons["references"]++
+		}
+		if depsOK && refsOK {
+			candidates = append(candidates, t)
+		}
 	}
-	sort.Slice(r.Items, func(i, j int) bool { return r.Items[i].ID < r.Items[j].ID })
-	if len(r.Items) > limit {
-		r.Items = r.Items[:limit]
+	// 排序先按优先级，再按模块和任务 ID，不能先截取分页结果。
+	rank := map[string]int{"high": 0, "normal": 1, "low": 2}
+	sort.Slice(candidates, func(i, j int) bool {
+		a, b := candidates[i], candidates[j]
+		if rank[a.Priority] != rank[b.Priority] {
+			return rank[a.Priority] < rank[b.Priority]
+		}
+		if a.ModuleID != b.ModuleID {
+			return a.ModuleID < b.ModuleID
+		}
+		return a.ID < b.ID
+	})
+	if len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+	for _, t := range candidates {
+		r.Items = append(r.Items, TaskSummary{t.ID, t.ModuleID, t.Title, t.State.Status, t.State.Version, true})
 	}
 	return r, nil
 }
 
 type UpdateRequest struct {
-	ID, Module, Status string
-	Version            int
-	Actor, Reason      string
-	Evidence           []byte
+	ID, Module, Status       string
+	Version                  int
+	Actor, Reason, SessionID string
+	Evidence                 []byte
 }
 
 func UpdateTasks(ctx context.Context, root string, updates []UpdateRequest) ([]TaskChange, error) {
@@ -152,7 +237,13 @@ func UpdateTasks(ctx context.Context, root string, updates []UpdateRequest) ([]T
 	}
 	m := taskMap(all)
 	out := make([]TaskChange, 0, len(updates))
+	files := map[string][]byte{}
+	seen := map[string]bool{}
 	for _, u := range updates {
+		if seen[u.ID] {
+			return nil, fmt.Errorf("duplicate task update: %s", u.ID)
+		}
+		seen[u.ID] = true
 		t, ok := m[u.ID]
 		if !ok {
 			return nil, fmt.Errorf("task not found: %s", u.ID)
@@ -170,18 +261,27 @@ func UpdateTasks(ctx context.Context, root string, updates []UpdateRequest) ([]T
 		if (u.Status == "blocked" || u.Status == "failed" || t.State.Status == "completed") && strings.TrimSpace(u.Reason) == "" {
 			return nil, fmt.Errorf("reason required")
 		}
-		if t.State.Status == "running" && t.State.Owner != u.Actor {
+		if (t.State.Status == "running" || t.State.Status == "review") && !ownsActiveLease(t, u.Actor, u.SessionID) {
 			return nil, ErrLeaseConflict
 		}
 		if u.Status == "review" {
-			if len(u.Evidence) == 0 {
-				return nil, fmt.Errorf("evidence required")
+			if _, err := parseEvidence(u.Evidence, t, false); err != nil {
+				return nil, err
 			}
 			var v any
-			if yaml.Unmarshal(u.Evidence, &v) != nil {
-				return nil, fmt.Errorf("invalid evidence")
+			if err := yaml.Unmarshal(u.Evidence, &v); err != nil {
+				return nil, err
 			}
 			t.State.Evidence = v
+		}
+		if u.Status == "completed" {
+			data, err := yaml.Marshal(t.State.Evidence)
+			if err != nil {
+				return nil, err
+			}
+			if _, err = parseEvidence(data, t, true); err != nil {
+				return nil, err
+			}
 		}
 		t.State.Status = u.Status
 		t.State.Version++
@@ -192,10 +292,26 @@ func UpdateTasks(ctx context.Context, root string, updates []UpdateRequest) ([]T
 			t.State.SessionID = ""
 			t.State.LeaseUntil = ""
 		}
-		if e = repository.WriteTask(root, t); e != nil {
-			return nil, e
+		data, err := yaml.Marshal(t)
+		if err != nil {
+			return nil, err
 		}
+		files[repository.TaskPath(root, t.ModuleID, t.ID)] = data
+		m[t.ID] = t
 		out = append(out, TaskChange{ID: t.ID, Status: t.State.Status, Version: t.State.Version})
+	}
+	// 批量更新须根据所有请求的最终状态校验依赖，不能依赖输入顺序。
+	for _, u := range updates {
+		if u.Status == "completed" {
+			for _, dep := range m[u.ID].Dependencies {
+				if d, ok := m[dep]; !ok || d.State.Status != "completed" {
+					return nil, ErrNotReady
+				}
+			}
+		}
+	}
+	if e = repository.WriteFiles(root, files); e != nil {
+		return nil, e
 	}
 	return out, nil
 }
@@ -208,6 +324,11 @@ type DesignResult struct {
 }
 
 func ReadDesign(ctx context.Context, root, module, section string, list, full bool) (DesignResult, error) {
+	s, err := repository.OpenFileSession(ctx, root)
+	if err != nil {
+		return DesignResult{}, err
+	}
+	defer s.Close()
 	b, e := repository.ReadDesignFile(root, module)
 	if e != nil {
 		return DesignResult{}, e
@@ -258,19 +379,32 @@ type TaskContext struct {
 }
 
 func BuildContext(ctx context.Context, root, id string, max int) (TaskContext, error) {
-	d, e := GetTask(ctx, root, id)
+	s, e := repository.OpenFileSession(ctx, root)
 	if e != nil {
 		return TaskContext{}, e
+	}
+	defer s.Close()
+	all, e := repository.AllTasks(root)
+	if e != nil {
+		return TaskContext{}, e
+	}
+	var d TaskDetail
+	found := false
+	for _, t := range all {
+		if t.ID == id {
+			d = TaskDetail{Task: t.Task, Module: t.ModuleID, Status: t.State.Status, Version: t.State.Version, State: t.State}
+			found = true
+			break
+		}
+	}
+	if !found {
+		return TaskContext{}, fmt.Errorf("task not found: %s", id)
 	}
 	p, _, e := repository.ReadProject(root)
 	if e != nil {
 		return TaskContext{}, e
 	}
 	o := TaskContext{TaskID: id, Project: map[string]any{"objective": p.Objective, "constraints": p.Constraints, "technology": p.Technology}, Task: d.Task, Sections: []ContextSection{}, Dependencies: []ContextDependency{}, Omitted: []string{}, ContextHash: ctxHash(root, domain.StoredTask{Task: d.Task}, nil)}
-	all, e := repository.AllTasks(root)
-	if e != nil {
-		return o, e
-	}
 	m := taskMap(all)
 	for _, dep := range d.Task.Dependencies {
 		if x, ok := m[dep]; ok {
@@ -297,6 +431,11 @@ func ReplaceDesign(ctx context.Context, root, module string, design, tasks []byt
 	return fmt.Errorf("replace-design is not supported during file-store migration")
 }
 func Validate(ctx context.Context, root string) error {
+	s, err := repository.OpenFileSession(ctx, root)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
 	p, _, e := repository.ReadProject(root)
 	if e != nil {
 		return e

@@ -8,10 +8,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 	"mpcm/internal/domain"
@@ -22,6 +25,10 @@ type FileSession struct{ lock *Lock }
 func OpenFileSession(ctx context.Context, root string) (*FileSession, error) {
 	l, err := Acquire(ctx, root)
 	if err != nil {
+		return nil, err
+	}
+	if err := recoverOperation(root, nil); err != nil {
+		_ = l.Close()
 		return nil, err
 	}
 	return &FileSession{lock: l}, nil
@@ -66,19 +73,71 @@ func ReadTask(root, module, id string) (domain.StoredTask, []byte, error) {
 	if err = strictYAML(b, &t); err != nil {
 		return t, nil, err
 	}
-	if t.SchemaVersion != 1 || t.ModuleID != module || t.ID != id || t.State.Version < 1 || !validStatus(t.State.Status) || t.State.UpdatedAt == "" {
+	if t.SchemaVersion != 1 || t.ModuleID != module || t.ID != id || t.State.Version < 1 || !validStatus(t.State.Status) {
 		return t, nil, fmt.Errorf("invalid task file %s", id)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, t.State.UpdatedAt); err != nil {
+		return t, nil, fmt.Errorf("invalid task timestamp for %s", id)
+	}
+	// 使用与导入相同的校验规则，避免独立文件绕过任务定义校验。
+	var node yaml.Node
+	if err := yaml.Unmarshal(b, &node); err != nil {
+		return t, nil, err
+	}
+	mapping := node.Content[0]
+	filtered := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for i := 0; i < len(mapping.Content); i += 2 {
+		key := mapping.Content[i].Value
+		if key != "schemaVersion" && key != "moduleId" && key != "state" {
+			filtered.Content = append(filtered.Content, mapping.Content[i], mapping.Content[i+1])
+		}
+	}
+	wrapper := struct {
+		SchemaVersion int          `yaml:"schemaVersion"`
+		ModuleID      string       `yaml:"moduleId"`
+		Tasks         []*yaml.Node `yaml:"tasks"`
+	}{1, module, []*yaml.Node{filtered}}
+	data, err := yaml.Marshal(wrapper)
+	if err != nil {
+		return t, nil, err
+	}
+	if _, err = domain.ParseTasks(data); err != nil {
+		return t, nil, fmt.Errorf("invalid task file %s: %w", id, err)
 	}
 	return t, b, nil
 }
+
+type TaskIndexItem struct {
+	ID    string `yaml:"id"`
+	Title string `yaml:"title"`
+}
+type TaskIndex struct {
+	SchemaVersion int             `yaml:"schemaVersion"`
+	ModuleID      string          `yaml:"moduleId"`
+	Tasks         []TaskIndexItem `yaml:"tasks"`
+}
+
+var indexID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
 func ReadModuleTasks(root, module string) ([]domain.StoredTask, error) {
 	idx, err := safeRead(filepath.Join(ModuleDir(root, module), "tasks.yaml"))
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("task index missing; legacy workspaces require backup and reinitialization; no files were changed: %w", err)
+		}
 		return nil, err
 	}
-	tf, err := domain.ParseTasks(idx)
-	if err != nil {
-		return nil, err
+	var tf TaskIndex
+	if err := strictYAML(idx, &tf); err != nil {
+		return nil, fmt.Errorf("invalid task index (legacy workspaces require backup and reinitialization; no files were changed): %w", err)
+	}
+	if tf.SchemaVersion != 1 || !indexID.MatchString(tf.ModuleID) || tf.Tasks == nil {
+		return nil, fmt.Errorf("invalid task index schema")
+	}
+	for _, item := range tf.Tasks {
+		if !indexID.MatchString(item.ID) || strings.TrimSpace(item.Title) == "" {
+			return nil, fmt.Errorf("invalid task index entry")
+		}
 	}
 	if tf.ModuleID != module {
 		return nil, fmt.Errorf("module index mismatch")
@@ -117,10 +176,17 @@ func AllTasks(root string) ([]domain.StoredTask, error) {
 		return nil, err
 	}
 	var all []domain.StoredTask
+	seen := map[string]bool{}
 	for _, m := range p.Modules {
 		ts, e := ReadModuleTasks(root, m.ID)
 		if e != nil {
 			return nil, e
+		}
+		for _, t := range ts {
+			if seen[t.ID] {
+				return nil, fmt.Errorf("duplicate task ID across modules: %s", t.ID)
+			}
+			seen[t.ID] = true
 		}
 		all = append(all, ts...)
 	}
@@ -132,14 +198,6 @@ func WriteTask(root string, t domain.StoredTask) error {
 		return err
 	}
 	return atomicWrite(TaskPath(root, t.ModuleID, t.ID), b)
-}
-func WriteFiles(files map[string][]byte) error {
-	for path, data := range files {
-		if err := atomicWrite(path, data); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 func atomicWrite(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -160,7 +218,10 @@ func atomicWrite(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(name, path)
+	if err := replaceFile(name, path); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
 }
 func safeRead(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
@@ -184,6 +245,10 @@ func strictYAML(data []byte, out any) error {
 	d.KnownFields(true)
 	if err := d.Decode(out); err != nil {
 		return err
+	}
+	var extra any
+	if err := d.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("multiple YAML documents are not allowed")
 	}
 	return nil
 }

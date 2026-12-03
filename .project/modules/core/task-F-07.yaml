@@ -1,0 +1,20 @@
+schemaVersion: 1
+moduleId: core
+id: F-07
+title: 跨工作区与故障恢复端到端验收
+description: 结合当前实现与总体设计完成该项并按验收标准验证；已有代码不代表已验收。
+priority: normal
+dependencies:
+    - F-06
+designRefs:
+    - module: core
+      section: recovery
+    - module: core
+      section: delivery
+acceptanceCriteria:
+    - 复制受版本管理的文件后恢复状态和证据
+    - 并发和故障恢复场景通过端到端测试
+state:
+    status: pending
+    version: 1
+    updatedAt: "2026-12-03T01:42:30.820557706Z"

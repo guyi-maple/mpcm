@@ -1,0 +1,39 @@
+schemaVersion: 1
+moduleId: core
+id: F-03
+title: 验证原子写入和操作恢复
+description: 结合当前实现与总体设计完成该项并按验收标准验证；已有代码不代表已验收。
+priority: normal
+dependencies:
+    - F-01
+designRefs:
+    - module: core
+      section: storage
+    - module: core
+      section: recovery
+acceptanceCriteria:
+    - 故障注入覆盖多文件操作各阶段
+    - 恢复完成或明确报告冲突，不静默丢失数据
+state:
+    status: completed
+    version: 6
+    updatedAt: "2026-12-03T01:53:05.240078794Z"
+    acceptedContextHash: sha256:573343dbd80d0066aa641e6e50276428584933cfc6cae77f66e50c6e4ed6009f
+    evidence:
+        checks:
+            - criterion: 故障注入覆盖多文件操作各阶段
+              evidence: 测试分别在日志持久化后、每个文件写入后及日志清理前注入中断，重开工作区完成恢复。
+              passed: true
+            - criterion: 恢复完成或明确报告冲突，不静默丢失数据
+              evidence: 恢复前检查全部目标的新旧哈希；测试外部修改触发冲突并保留文件及日志。批量版本冲突测试确认无部分写入。
+              passed: true
+        codeRevision: 2f9e255 plus uncommitted working tree changes
+        contextHash: sha256:573343dbd80d0066aa641e6e50276428584933cfc6cae77f66e50c6e4ed6009f
+        schemaVersion: 1
+        tests:
+            - command: go test ./...
+              exitCode: 0
+              summary: 全部测试通过。
+            - command: go run ./cmd/mpcm validate
+              exitCode: 0
+              summary: 当前工作区校验通过。

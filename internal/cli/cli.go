@@ -321,7 +321,7 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}}
 	next.Flags().StringVar(&nextModule, "module", "", "module ID")
 	task.AddCommand(next)
-	var actor, reason string
+	var actor, reason, session string
 	var lease time.Duration
 	var expectedVersion int
 	claim := &cobra.Command{Use: "claim ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
@@ -344,16 +344,18 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err != nil {
 			return err
 		}
-		change, err := application.Renew(context.Background(), dir, args[0], actor, expectedVersion, lease)
+		change, err := application.Renew(context.Background(), dir, args[0], actor, session, expectedVersion, lease)
 		if err != nil {
 			return err
 		}
 		return write(change)
 	}}
 	renew.Flags().StringVar(&actor, "actor", "", "actor ID")
+	renew.Flags().StringVar(&session, "session", "", "session ID returned by claim")
 	renew.Flags().DurationVar(&lease, "lease", 30*time.Minute, "lease duration")
 	renew.Flags().IntVar(&expectedVersion, "expected-version", 0, "current version")
 	_ = renew.MarkFlagRequired("actor")
+	_ = renew.MarkFlagRequired("session")
 	_ = renew.MarkFlagRequired("expected-version")
 	task.AddCommand(renew)
 	recoverCmd := &cobra.Command{Use: "recover ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
@@ -372,7 +374,7 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	_ = recoverCmd.MarkFlagRequired("actor")
 	_ = recoverCmd.MarkFlagRequired("reason")
 	task.AddCommand(recoverCmd)
-	var updateStatus, updateActor, updateReason, evidenceFile string
+	var updateStatus, updateActor, updateReason, updateSession, evidenceFile string
 	var updateVersion int
 	taskUpdate := &cobra.Command{Use: "update ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		dir, err := workspaceRoot()
@@ -397,7 +399,7 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 				return err
 			}
 		}
-		changes, err := application.UpdateTasks(context.Background(), dir, []application.UpdateRequest{{ID: args[0], Status: updateStatus, Version: updateVersion, Actor: updateActor, Reason: updateReason, Evidence: evidence}})
+		changes, err := application.UpdateTasks(context.Background(), dir, []application.UpdateRequest{{ID: args[0], Status: updateStatus, Version: updateVersion, Actor: updateActor, SessionID: updateSession, Reason: updateReason, Evidence: evidence}})
 		if err != nil {
 			return err
 		}
@@ -405,6 +407,7 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}}
 	taskUpdate.Flags().StringVar(&updateStatus, "status", "", "new status")
 	taskUpdate.Flags().StringVar(&updateActor, "actor", "", "actor ID")
+	taskUpdate.Flags().StringVar(&updateSession, "session", "", "session ID returned by claim")
 	taskUpdate.Flags().StringVar(&updateReason, "reason", "", "transition reason")
 	taskUpdate.Flags().StringVar(&evidenceFile, "evidence-file", "", "evidence YAML")
 	taskUpdate.Flags().IntVar(&updateVersion, "expected-version", 0, "current version")

@@ -51,7 +51,37 @@ func ImportModule(ctx context.Context, root, module string, design, tasks []byte
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return e
 	}
-	files := map[string][]byte{filepath.Join(dir, "design.md"): design, filepath.Join(dir, "tasks.yaml"): tasks}
+	// 已导入模块中不得复用任务 ID；未导入模块允许稍后创建。
+	seen := map[string]bool{}
+	for _, m := range p.Modules {
+		if m.ID == module {
+			continue
+		}
+		if _, e := os.Stat(repository.ModuleDir(root, m.ID)); os.IsNotExist(e) {
+			continue
+		} else if e != nil {
+			return e
+		}
+		existing, e := repository.ReadModuleTasks(root, m.ID)
+		if e != nil {
+			return e
+		}
+		for _, t := range existing {
+			seen[t.ID] = true
+		}
+	}
+	index := repository.TaskIndex{SchemaVersion: 1, ModuleID: module, Tasks: []repository.TaskIndexItem{}}
+	for _, t := range tf.Tasks {
+		if seen[t.ID] {
+			return fmt.Errorf("duplicate task ID across modules: %s", t.ID)
+		}
+		index.Tasks = append(index.Tasks, repository.TaskIndexItem{ID: t.ID, Title: t.Title})
+	}
+	indexBytes, err := yaml.Marshal(index)
+	if err != nil {
+		return err
+	}
+	files := map[string][]byte{filepath.Join(dir, "design.md"): design, filepath.Join(dir, "tasks.yaml"): indexBytes}
 	for _, t := range tf.Tasks {
 		st := domain.StoredTask{SchemaVersion: 1, ModuleID: module, Task: t, State: domain.TaskState{Status: "pending", Version: 1, UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)}}
 		b, e := yaml.Marshal(st)
@@ -60,5 +90,5 @@ func ImportModule(ctx context.Context, root, module string, design, tasks []byte
 		}
 		files[repository.TaskPath(root, module, t.ID)] = b
 	}
-	return repository.WriteFiles(files)
+	return repository.WriteFiles(root, files)
 }

@@ -9,6 +9,7 @@ import (
 	"mpcm/internal/domain"
 	"mpcm/internal/repository"
 	"sort"
+	"strings"
 )
 
 type TaskSummary struct {
@@ -128,7 +129,11 @@ func ListTasks(ctx context.Context, root, module, status string, limit int, curs
 		if json.Unmarshal(b, &c) != nil {
 			return TaskPage{}, fmt.Errorf("invalid cursor")
 		}
-		for start < len(items) && items[start].Module+"/"+items[start].ID <= c {
+		parts := strings.Split(c, "/")
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			return TaskPage{}, fmt.Errorf("invalid cursor")
+		}
+		for start < len(items) && (items[start].Module < parts[0] || (items[start].Module == parts[0] && items[start].ID <= parts[1])) {
 			start++
 		}
 	}
@@ -172,7 +177,10 @@ func Status(ctx context.Context, root string) (StatusSummary, error) {
 	for _, t := range all {
 		by[t.ID] = t
 	}
-	p, _, _ := repository.ReadProject(root)
+	p, _, e := repository.ReadProject(root)
+	if e != nil {
+		return StatusSummary{}, e
+	}
 	out := StatusSummary{Modules: make([]ModuleStatus, len(p.Modules))}
 	ix := map[string]int{}
 	for i, m := range p.Modules {

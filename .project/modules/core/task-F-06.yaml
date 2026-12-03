@@ -1,0 +1,21 @@
+schemaVersion: 1
+moduleId: core
+id: F-06
+title: 完成文件驱动的任务上下文验收
+description: 结合当前实现与总体设计完成该项并按验收标准验证；已有代码不代表已验收。
+priority: normal
+dependencies:
+    - F-02
+    - F-05
+designRefs:
+    - module: core
+      section: context
+    - module: core
+      section: storage
+acceptanceCriteria:
+    - 上下文包含任务及直接依赖所需设计并正确去重
+    - 预算和上下文哈希行为有测试覆盖
+state:
+    status: pending
+    version: 1
+    updatedAt: "2026-12-03T01:42:30.820500098Z"

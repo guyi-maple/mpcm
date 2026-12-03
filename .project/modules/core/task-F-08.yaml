@@ -1,0 +1,20 @@
+schemaVersion: 1
+moduleId: core
+id: F-08
+title: 核对文档和发布交付
+description: 结合当前实现与总体设计完成该项并按验收标准验证；已有代码不代表已验收。
+priority: normal
+dependencies:
+    - F-07
+designRefs:
+    - module: core
+      section: cli
+    - module: core
+      section: delivery
+acceptanceCriteria:
+    - skill 和文档与实际 CLI 一致
+    - 完整测试及目标平台构建通过
+state:
+    status: pending
+    version: 1
+    updatedAt: "2026-12-03T01:42:30.820598227Z"

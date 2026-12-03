@@ -89,7 +89,7 @@ state:
 
 # Review 证据
 
-提交 review 时，证据写入该任务文件的 `state.evidence`。建议的证据内容如下：
+提交 review 时，证据写入该任务文件的 `state.evidence`。必须提供以下证据字段：
 
 ```yaml
 schemaVersion: 1
@@ -105,4 +105,4 @@ tests:
     summary: 所有测试通过
 ```
 
-每个 `check` 包含 `criterion`、`passed`、`evidence`；每个 `test` 包含 `command`、`exitCode`、`summary`。按实际执行情况填写，覆盖任务验收项；证据不会替代真实测试。
+每个 `check` 包含 `criterion`、`passed`、`evidence`，并覆盖全部验收项；每个 `test` 包含 `command`、`exitCode`、`summary`。提交 completed 时验收项必须通过，测试退出码必须为 0。按实际执行情况填写，覆盖任务验收项；证据不会替代真实测试。

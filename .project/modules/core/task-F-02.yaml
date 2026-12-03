@@ -1,0 +1,39 @@
+schemaVersion: 1
+moduleId: core
+id: F-02
+title: 验证文件查询与聚合
+description: 结合当前实现与总体设计完成该项并按验收标准验证；已有代码不代表已验收。
+priority: normal
+dependencies:
+    - F-01
+designRefs:
+    - module: core
+      section: storage
+    - module: core
+      section: cli
+acceptanceCriteria:
+    - 项目、模块和任务查询及分页正确
+    - 依赖和状态汇总正确且不依赖数据库
+state:
+    status: completed
+    version: 4
+    updatedAt: "2026-12-03T01:49:51.884738547Z"
+    acceptedContextHash: sha256:f55290df8bf55600be5526c196ad571809a618d87d15190a74bbcf6680119759
+    evidence:
+        checks:
+            - criterion: 项目、模块和任务查询及分页正确
+              evidence: 多模块 204 任务测试覆盖项目、任务读取、筛选和跨模块分页，修复前缀模块排序问题。
+              passed: true
+            - criterion: 依赖和状态汇总正确且不依赖数据库
+              evidence: 测试覆盖依赖状态变化、汇总、阻塞原因和跨 200 项优先级选择，并检查项目目录未生成数据库。
+              passed: true
+        codeRevision: 2f9e255 plus uncommitted working tree changes
+        contextHash: sha256:f55290df8bf55600be5526c196ad571809a618d87d15190a74bbcf6680119759
+        schemaVersion: 1
+        tests:
+            - command: go test ./...
+              exitCode: 0
+              summary: 全部测试通过。
+            - command: go run ./cmd/mpcm validate
+              exitCode: 0
+              summary: 当前项目工作区校验通过。

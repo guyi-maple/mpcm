@@ -1,0 +1,40 @@
+schemaVersion: 1
+moduleId: core
+id: F-04
+title: 完善并验证会话锁和领取
+description: 结合当前实现与总体设计完成该项并按验收标准验证；已有代码不代表已验收。
+priority: normal
+dependencies:
+    - F-02
+    - F-03
+designRefs:
+    - module: core
+      section: workflow
+    - module: core
+      section: recovery
+acceptanceCriteria:
+    - 并发领取仅一人成功，错误会话不能修改
+    - 解锁或恢复行为明确且有测试覆盖
+state:
+    status: completed
+    version: 4
+    updatedAt: "2026-12-03T01:57:06.180828436Z"
+    acceptedContextHash: sha256:6522c9269d1f31bd0c0506a071b4b6ff322d3dcfcdceac3012b8f555480f3942
+    evidence:
+        checks:
+            - criterion: 并发领取仅一人成功，错误会话不能修改
+              evidence: 两个独立进程竞争同一工作区任务，验证恰有一个成功；另测相同 actor 的错误 session 无法更新或续租。
+              passed: true
+            - criterion: 解锁或恢复行为明确且有测试覆盖
+              evidence: 活跃租约不能回收；过期后不得直接领取或续租，须提供原因显式回收，旧 session 在重新领取后不能更新。
+              passed: true
+        codeRevision: 2f9e255 plus uncommitted working tree changes
+        contextHash: sha256:6522c9269d1f31bd0c0506a071b4b6ff322d3dcfcdceac3012b8f555480f3942
+        schemaVersion: 1
+        tests:
+            - command: go test -race ./...
+              exitCode: 0
+              summary: 全部测试通过，包括跨进程领取和租约恢复。
+            - command: go run ./cmd/mpcm validate
+              exitCode: 0
+              summary: 当前工作区校验通过。

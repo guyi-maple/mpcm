@@ -37,7 +37,7 @@ func Init(ctx context.Context, root string, content []byte) (domain.Project, err
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return p, err
 	}
-	return p, repository.WriteFiles(map[string][]byte{target: content})
+	return p, repository.WriteFiles(root, map[string][]byte{target: content})
 }
 func ReadProject(ctx context.Context, root string) (domain.Project, string, error) {
 	s, err := repository.OpenFileSession(ctx, root)
@@ -78,5 +78,5 @@ func UpdateProject(ctx context.Context, root string, content []byte, expected st
 			return p, fmt.Errorf("cannot remove module %s", m.ID)
 		}
 	}
-	return p, repository.WriteFiles(map[string][]byte{filepath.Join(root, ".project", "project.yaml"): content})
+	return p, repository.WriteFiles(root, map[string][]byte{filepath.Join(root, ".project", "project.yaml"): content})
 }

@@ -18,6 +18,7 @@ type bulkFile struct {
 		Status          string `yaml:"status"`
 		ExpectedVersion int    `yaml:"expectedVersion"`
 		Actor           string `yaml:"actor"`
+		SessionID       string `yaml:"sessionId"`
 		Reason          string `yaml:"reason"`
 		EvidenceFile    string `yaml:"evidenceFile"`
 	} `yaml:"updates"`
@@ -72,7 +73,7 @@ func readBulk(reader io.Reader, module string) ([]application.UpdateRequest, err
 				return nil, fmt.Errorf("evidence too large")
 			}
 		}
-		result = append(result, application.UpdateRequest{ID: u.ID, Module: module, Status: u.Status, Version: u.ExpectedVersion, Actor: u.Actor, Reason: u.Reason, Evidence: evidence})
+		result = append(result, application.UpdateRequest{ID: u.ID, Module: module, Status: u.Status, Version: u.ExpectedVersion, Actor: u.Actor, SessionID: u.SessionID, Reason: u.Reason, Evidence: evidence})
 	}
 	return result, nil
 }

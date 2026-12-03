@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "mpcm",
+  "name": "Project Context Manager",
+  "objective": "为开发者和编码智能体提供本地、可版本管理的项目上下文和任务管理。",
+  "technology": {
+    "language": "Go",
+    "cli": "Cobra",
+    "storage": "YAML and Markdown"
+  },
+  "constraints": [
+    "项目数据保存在本地文件并可由 Git 管理",
+    "任务状态通过 CLI 更新并校验版本",
+    "本地锁不提供跨机器实时互斥",
+    "上下文预算使用 UTF-8 字节代理而非真实 token 数"
+  ],
+  "modules": [
+    {
+      "id": "core",
+      "name": "文件存储与任务工作流",
+      "dependencies": []
+    }
+  ]
+}
