@@ -35,7 +35,7 @@ flowchart TD
 | 任务查询、状态更新、批量更新和项目状态汇总 | 已实现 | 支持分页、版本检查与多文件操作恢复；冲突需显式处理 |
 | 任务依赖、下一任务、领取与回收 | 已实现 | 同一工作区支持领取、续租、会话校验和过期回收；不同工作区不共享锁 |
 | 设计章节读取、完整设计替换、任务上下文 | 部分实现 | 支持读取章节、组装上下文及校验哈希；设计替换未实现 |
-| 安装 skill、macOS / Linux / Windows 发布包 | 已实现 | 发布由推送 Git 标签触发，提供 amd64 和 arm64 包；Windows 使用 ZIP |
+| 安装 skill、macOS / Linux / Windows 发布包 | 已实现 | 发布由推送 Git 标签触发，提供 amd64 和 arm64 包；Windows 另提供图形安装程序 |
 | 关键词搜索、增量上下文、输出统计 | 已实现 | 搜索分页；仅在显式确认且章节哈希匹配时省略旧内容 |
 | 章节局部修改、任务新增 | 未实现 | 计划中的功能 |
 | 状态分支同步 | 部分实现 | 可显式同步 Git 状态分支；分叉需人工处理，不提供跨机器实时锁 |
@@ -63,30 +63,18 @@ curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/main/uninstall.sh |
 
 ### Windows
 
-支持 Windows amd64 / arm64，使用 Windows PowerShell 5.1 或 PowerShell 7，无需管理员权限。安装最新 GitHub Release：
+支持 Windows amd64 / arm64，无需管理员权限。前往 [GitHub Releases](https://github.com/guyi-maple/mpcm/releases/latest)，根据系统架构下载对应的安装程序：
 
-```powershell
-Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/guyi-maple/mpcm/main/install.ps1 -OutFile "$env:TEMP\mpcm-install.ps1"
-& "$env:TEMP\mpcm-install.ps1"
-```
+- `mpcm-setup-windows-amd64.exe`：Intel 或 AMD 64 位 Windows。
+- `mpcm-setup-windows-arm64.exe`：ARM64 Windows。
 
-脚本校验 Windows ZIP 发布包的 SHA-256，将 `mpcm.exe` 安装到 `$env:USERPROFILE\.local\bin`，skill 安装到 `$env:USERPROFILE\.agents\skills\mpcm`。重新运行可更新程序和同名 skill 文件。将程序目录加入用户 `PATH` 后重新打开终端即可运行 `mpcm`；当前 PowerShell 会话也可执行：
+双击安装程序并按向导操作。安装程序默认将 `mpcm.exe` 放在 `%LOCALAPPDATA%\Programs\mpcm`，并安装 skill 到 `%USERPROFILE%\.agents\skills\mpcm`；安装时会把程序目录加入当前用户的 PATH。安装完成后重新打开终端，再运行 `mpcm --help`。已有终端通常不会自动更新环境变量。
 
-```powershell
-$env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
-mpcm --help
-```
+在 Windows“设置 → 应用”中卸载 mpcm。卸载程序只移除它添加的 PATH 条目，保留原有 PATH 项和项目数据。若通过旧的脚本或 ZIP 安装过 mpcm，旧版位于 `%USERPROFILE%\.local\bin`，可能在 PATH 中优先于新版；请先卸载旧版或调整 PATH 顺序。
 
-卸载程序和 skill：
+安装程序随新标签的 GitHub Release 生成，并包含在 `SHA256SUMS` 中。安装程序目前未进行代码签名，Windows 可能显示发布者未知或 SmartScreen 提示；可以先核对发布包的 SHA-256。
 
-```powershell
-Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/guyi-maple/mpcm/main/uninstall.ps1 -OutFile "$env:TEMP\mpcm-uninstall.ps1"
-& "$env:TEMP\mpcm-uninstall.ps1"
-```
-
-如果本机执行策略阻止脚本运行，可审阅下载的脚本后，通过 `powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\mpcm-install.ps1"` 安装；卸载时将文件名改为 `mpcm-uninstall.ps1`。此参数仅对启动的进程生效。两个脚本均支持 `-InstallRoot <目录>` 指定安装根目录，卸载时需使用相同目录；默认使用当前用户目录。Git Bash / MSYS / Cygwin 用户也应通过 PowerShell 执行 Windows 脚本；WSL 使用 Linux 脚本。
-
-所有平台卸载都不会删除项目的 `.project` 或 `.mpcm-state` 数据，也不会修改 `PATH`。安装和卸载脚本可先从仓库下载、审阅后在本地运行。Windows 包将在包含此变更的下一个标签 Release 中提供。
+所有平台卸载都不会删除项目的 `.project` 或 `.mpcm-state` 数据。Linux 和 macOS 的安装及卸载脚本可先从仓库下载、审阅后在本地运行。
 
 ## 基本使用
 

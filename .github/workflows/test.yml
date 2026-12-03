@@ -24,11 +24,39 @@ jobs:
       - run: go test ./...
       - run: go vet ./...
       - run: go build ./cmd/mpcm
-      - name: Test Windows installer (PowerShell 7)
-        if: runner.os == 'Windows'
+
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install Inno Setup compiler
         shell: pwsh
-        run: ./tests/windows-install.ps1
-      - name: Test Windows installer (Windows PowerShell 5.1)
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: ./tests/windows-install.ps1
+        run: |
+          choco upgrade innosetup --version=6.4.0 --allow-downgrade -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Windows installers
+        shell: pwsh
+        run: |
+          $version = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { '0.0.0-dev' }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          foreach ($arch in @('amd64', 'arm64')) {
+            $dir = "dist/mpcm-windows-$arch"
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $env:GOOS = 'windows'; $env:GOARCH = $arch; $env:CGO_ENABLED = '0'
+            go build -trimpath -o "$dir/mpcm.exe" ./cmd/mpcm
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $iscc "/DArch=$arch" "/DAppVersion=$version" "/DOutputDir=$PWD/dist" packaging/windows/mpcm.iss
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Test installer and PATH behavior
+        shell: pwsh
+        run: ./tests/windows-setup.ps1 -Installer "$PWD/dist/mpcm-setup-windows-amd64.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: dist/mpcm-setup-windows-*.exe
+          if-no-files-found: error

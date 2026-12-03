@@ -2,7 +2,7 @@
 set -eu
 
 case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) echo 'On Windows, run uninstall.ps1 in PowerShell (see README.md).' >&2; exit 1 ;;
+  MINGW*|MSYS*|CYGWIN*) echo 'On Windows, uninstall mpcm from Settings > Apps.' >&2; exit 1 ;;
 esac
 
 bin_dir="$HOME/.local/bin"

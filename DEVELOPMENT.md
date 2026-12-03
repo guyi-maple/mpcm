@@ -36,4 +36,4 @@
 
 新增 `.github/workflows/test.yml` 在 push、pull request 时对 Windows、Linux、macOS 执行测试、静态检查和构建；标签发布也须先通过这一矩阵。该 CI 尚需推送后运行，本地结果仅证明上述 Windows 环境。Git 同步使用本地仓库验证，未验证真实远端的凭据助手、SSH 或认证窗口。
 
-Windows 发布流程已增加 amd64 / arm64 ZIP 包（包含 `mpcm.exe`、skill、README 和许可证），并与 Unix 归档一起生成 `SHA256SUMS`。新增 `install.ps1` / `uninstall.ps1`，安装前核验 SHA-256，默认使用用户目录，无需管理员权限。两个架构均已交叉编译成功，amd64 程序运行 `version` 成功。PowerShell 7 与 Windows PowerShell 5.1 均通过本地发布包模拟测试，覆盖架构选择、含空格安装目录、skill 子目录、更新、校验失败及幂等卸载和项目数据保留；测试纳入 Windows CI。脚本保存为 UTF-8 BOM，以兼容 Windows PowerShell 5.1 对中文注释的读取。首次真实 GitHub 下载需等待包含此变更的标签发布。
+历史记录（已由图形安装程序取代）：Windows 发布流程曾增加 amd64 / arm64 ZIP 包（包含 `mpcm.exe`、skill、README 和许可证），并与 Unix 归档一起生成 `SHA256SUMS`。新增 `install.ps1` / `uninstall.ps1`，安装前核验 SHA-256，默认使用用户目录，无需管理员权限。两个架构均已交叉编译成功，amd64 程序运行 `version` 成功。PowerShell 7 与 Windows PowerShell 5.1 均通过本地发布包模拟测试，覆盖架构选择、含空格安装目录、skill 子目录、更新、校验失败及幂等卸载和项目数据保留；测试纳入 Windows CI。脚本保存为 UTF-8 BOM，以兼容 Windows PowerShell 5.1 对中文注释的读取。首次真实 GitHub 下载需等待包含此变更的标签发布。

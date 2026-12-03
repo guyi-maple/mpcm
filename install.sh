@@ -6,7 +6,7 @@ echo 'Detecting operating system and architecture...'
 case "$(uname -s)" in
   Darwin) os=darwin ;;
   Linux) os=linux ;;
-  MINGW*|MSYS*|CYGWIN*) echo 'On Windows, run install.ps1 in PowerShell (see README.md).' >&2; exit 1 ;;
+  MINGW*|MSYS*|CYGWIN*) echo 'On Windows, download the graphical installer from GitHub Releases (see README.md).' >&2; exit 1 ;;
   *) echo "Unsupported operating system: $(uname -s)" >&2; exit 1 ;;
 esac
 case "$(uname -m)" in
