@@ -84,7 +84,8 @@ func e2eClaim(t *testing.T, root, id string) e2eChange {
 }
 func TestGitCloneAndCLIRecoveryEndToEnd(t *testing.T) {
 	base := t.TempDir()
-	src := filepath.Join(base, "source")
+	// 同时覆盖 Windows 常见的中文、空格路径及编辑器生成的 CRLF 输入。
+	src := filepath.Join(base, "中文 source")
 	if err := os.Mkdir(src, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +97,7 @@ func TestGitCloneAndCLIRecoveryEndToEnd(t *testing.T) {
 	tasks := filepath.Join(base, "tasks.yaml")
 	files := map[string]string{project: "schemaVersion: 1\nid: demo\nname: Demo\nobjective: test\ntechnology: {}\nconstraints: []\nmodules:\n  - id: core\n    name: Core\n    dependencies: []\n", design: "## X\n<!-- pcm:section=x -->\ndesign\n", tasks: "schemaVersion: 1\nmoduleId: core\ntasks:\n  - id: A\n    title: A\n    description: body\n    designRefs: []\n    acceptanceCriteria: [works]\n  - id: B\n    title: B\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n  - id: C\n    title: C\n    description: body\n    designRefs: []\n    acceptanceCriteria: []\n"}
 	for path, data := range files {
+		data = strings.ReplaceAll(data, "\n", "\r\n")
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +117,7 @@ func TestGitCloneAndCLIRecoveryEndToEnd(t *testing.T) {
 	}
 	e2eGit(t, src, "add", ".gitignore", ".project")
 	e2eGit(t, src, "commit", "-m", "state")
-	clone := filepath.Join(base, "clone")
+	clone := filepath.Join(base, "中文 clone")
 	e2eGit(t, base, "clone", src, clone)
 	e2eRun(t, clone, "validate")
 	got := e2eRun(t, clone, "task", "get", "A")

@@ -41,6 +41,12 @@ func MigrateShared(ctx context.Context, source string) (string, error) {
 	dataRoot := source
 	if legacy {
 		dataRoot = target
+		// 迁移始终持有主工作区锁；旧目录锁必须在 Windows 重命名前释放。
+		migrationLock, err := repository.OpenFileSession(ctx, source)
+		if err != nil {
+			return "", err
+		}
+		defer migrationLock.Close()
 	}
 	lock, err := repository.OpenFileSession(ctx, dataRoot)
 	if err != nil {
@@ -142,6 +148,11 @@ func MigrateShared(ctx context.Context, source string) (string, error) {
 			return "", err
 		}
 		if err = os.Remove(backup); err != nil {
+			return "", err
+		}
+		// Windows 不允许重命名包含已打开锁文件的目录。复制、校验及提交完成后
+		// 才释放旧锁；主工作区锁仍串行化迁移，旧工作区应先停止其他写入者。
+		if err = lock.Close(); err != nil {
 			return "", err
 		}
 		if err = os.Rename(target, backup); err != nil {

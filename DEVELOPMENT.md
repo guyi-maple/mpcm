@@ -20,3 +20,20 @@
 现有自动测试覆盖项目和任务格式、设计章节、工作区发现及单任务持久化；`go test ./...` 已通过，但不足以证明上述缺失功能。后续任务通过 `mpcm task next` 查询。
 
 项目定义、模块设计、任务索引和单任务 YAML 保存在当前仓库的共享状态 worktree，通过 `mpcm sync` 同步 `mpcm/state` 分支；原 `.project` 是迁移备份。本地锁和操作日志不纳入版本管理。本地锁不提供跨机器实时协调。总体设计含规划内容，具体执行以前述任务的验收标准和实际实现为准。
+
+## Windows 验证（2026-12-03）
+
+在原生 Windows/amd64、PowerShell、Go 1.27.4 和 Git 2.56.0.windows.4 环境中完成验证：
+
+- `go test ./...`：全部通过，包含任务状态与证据、跨进程竞争领取、租约、操作日志恢复及冲突保护、共享 worktree 迁移、连接、同步、快进与分叉拒绝。
+- CLI 子进程端到端测试使用中文及空格目录、CRLF 项目/模块输入，覆盖初始化、导入、任务领取、审核及完成、Git 克隆后恢复和中断恢复。
+- `go vet ./...`：通过。
+- `go build -o <临时目录>/mpcm-windows-validation.exe ./cmd/mpcm` 及运行 `--help`：通过。
+
+首轮测试发现并修复：旧独立状态目录持有锁时 Windows 拒绝重命名；Git 返回长路径而临时目录使用 8.3 短路径导致身份比较误判；Git 认证交互测试依赖 Unix shell。认证测试现使用原生子进程模拟 Git，仍校验交互输入、无人值守环境配置和凭据脱敏。
+
+旧独立状态迁移在复制、校验和提交完成后释放旧目录锁，主工作区锁持续持有到迁移结束。迁移旧工作区前需停止其他写入者；Windows 重命名无法在保留旧目录内已打开锁句柄的情况下完成。
+
+新增 `.github/workflows/test.yml` 在 push、pull request 时对 Windows、Linux、macOS 执行测试、静态检查和构建；标签发布也须先通过这一矩阵。该 CI 尚需推送后运行，本地结果仅证明上述 Windows 环境。Git 同步使用本地仓库验证，未验证真实远端的凭据助手、SSH 或认证窗口。
+
+Windows 发布流程已增加 amd64 / arm64 ZIP 包（包含 `mpcm.exe`、skill、README 和许可证），并与 Unix 归档一起生成 `SHA256SUMS`。新增 `install.ps1` / `uninstall.ps1`，安装前核验 SHA-256，默认使用用户目录，无需管理员权限。两个架构均已交叉编译成功，amd64 程序运行 `version` 成功。PowerShell 7 与 Windows PowerShell 5.1 均通过本地发布包模拟测试，覆盖架构选择、含空格安装目录、skill 子目录、更新、校验失败及幂等卸载和项目数据保留；测试纳入 Windows CI。脚本保存为 UTF-8 BOM，以兼容 Windows PowerShell 5.1 对中文注释的读取。首次真实 GitHub 下载需等待包含此变更的标签发布。

@@ -35,15 +35,17 @@ flowchart TD
 | 任务查询、状态更新、批量更新和项目状态汇总 | 已实现 | 支持分页、版本检查与多文件操作恢复；冲突需显式处理 |
 | 任务依赖、下一任务、领取与回收 | 已实现 | 同一工作区支持领取、续租、会话校验和过期回收；不同工作区不共享锁 |
 | 设计章节读取、完整设计替换、任务上下文 | 部分实现 | 支持读取章节、组装上下文及校验哈希；设计替换未实现 |
-| 安装 skill、macOS / Linux 发布包 | 已实现 | 发布由推送 Git 标签触发，提供 amd64 和 arm64 包 |
+| 安装 skill、macOS / Linux / Windows 发布包 | 已实现 | 发布由推送 Git 标签触发，提供 amd64 和 arm64 包；Windows 使用 ZIP |
 | 关键词搜索、增量上下文、输出统计 | 已实现 | 搜索分页；仅在显式确认且章节哈希匹配时省略旧内容 |
 | 章节局部修改、任务新增 | 未实现 | 计划中的功能 |
 | 状态分支同步 | 部分实现 | 可显式同步 Git 状态分支；分叉需人工处理，不提供跨机器实时锁 |
 | 交接记录、远程协调与自动冲突处理 | 未实现 | 跨机器冲突需人工处理 |
 | 性能基准与 skill 参考 | 部分实现 | 已有合成基准；不保证实际 token 或费用节省比例 |
-| Windows 发布包、远程协调和跨机器任务锁 | 未实现 | 远程协调属于后续扩展 |
+| 远程协调和跨机器任务锁 | 未实现 | 属于后续扩展 |
 
 ## 安装和卸载
+
+### macOS / Linux
 
 在 macOS 或 Linux（amd64 / arm64）上，安装最新 GitHub Release：
 
@@ -59,7 +61,32 @@ curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/main/install.sh | s
 curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/main/uninstall.sh | sh
 ```
 
-卸载不会删除项目的 `.project` 或 `.mpcm-state` 数据。安装和卸载脚本也可先从仓库下载、审阅后在本地运行。
+### Windows
+
+支持 Windows amd64 / arm64，使用 Windows PowerShell 5.1 或 PowerShell 7，无需管理员权限。安装最新 GitHub Release：
+
+```powershell
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/guyi-maple/mpcm/main/install.ps1 -OutFile "$env:TEMP\mpcm-install.ps1"
+& "$env:TEMP\mpcm-install.ps1"
+```
+
+脚本校验 Windows ZIP 发布包的 SHA-256，将 `mpcm.exe` 安装到 `$env:USERPROFILE\.local\bin`，skill 安装到 `$env:USERPROFILE\.agents\skills\mpcm`。重新运行可更新程序和同名 skill 文件。将程序目录加入用户 `PATH` 后重新打开终端即可运行 `mpcm`；当前 PowerShell 会话也可执行：
+
+```powershell
+$env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
+mpcm --help
+```
+
+卸载程序和 skill：
+
+```powershell
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/guyi-maple/mpcm/main/uninstall.ps1 -OutFile "$env:TEMP\mpcm-uninstall.ps1"
+& "$env:TEMP\mpcm-uninstall.ps1"
+```
+
+如果本机执行策略阻止脚本运行，可审阅下载的脚本后，通过 `powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\mpcm-install.ps1"` 安装；卸载时将文件名改为 `mpcm-uninstall.ps1`。此参数仅对启动的进程生效。两个脚本均支持 `-InstallRoot <目录>` 指定安装根目录，卸载时需使用相同目录；默认使用当前用户目录。Git Bash / MSYS / Cygwin 用户也应通过 PowerShell 执行 Windows 脚本；WSL 使用 Linux 脚本。
+
+所有平台卸载都不会删除项目的 `.project` 或 `.mpcm-state` 数据，也不会修改 `PATH`。安装和卸载脚本可先从仓库下载、审阅后在本地运行。Windows 包将在包含此变更的下一个标签 Release 中提供。
 
 ## 基本使用
 
@@ -133,10 +160,19 @@ mpcm state migrate
 
 需要与 `go.mod` 相符的 Go 版本：
 
+Windows 可在 PowerShell 中执行以下命令；测试中的 Git 同步与 worktree 场景需要安装 Git 并加入 `PATH`。原生 Windows 验证结果及边界见 [开发记录](DEVELOPMENT.md#windows-验证2026-12-03)。
+
 ```bash
 go test ./...
 go run ./cmd/mpcm --help
 go run ./cmd/mpcm status
+```
+
+Windows 本地构建：
+
+```powershell
+go build -o mpcm.exe ./cmd/mpcm
+.\mpcm.exe --help
 ```
 
 本仓库的开发任务和运行状态保存在共享状态 worktree 的 `.project/` 中，使用 `mpcm sync` 显式同步。更多进度信息见 [DEVELOPMENT.md](DEVELOPMENT.md)。

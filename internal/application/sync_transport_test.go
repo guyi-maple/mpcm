@@ -4,33 +4,65 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
+// 复用测试程序模拟 Git，避免依赖 shell 或 Windows 的脚本文件关联。
+func TestMain(m *testing.M) {
+	if os.Getenv("MPCM_TEST_FAKE_GIT") == "1" {
+		os.Exit(fakeGit())
+	}
+	os.Exit(m.Run())
+}
+
+func fakeGit() int {
+	for _, arg := range os.Args[1:] {
+		if arg == "config" {
+			return 1
+		}
+	}
+	if os.Getenv("GIT_TERMINAL_PROMPT") == "0" {
+		if os.Getenv("GIT_ASKPASS") != "false" || os.Getenv("GCM_INTERACTIVE") != "Never" || os.Getenv("SSH_ASKPASS_REQUIRE") != "never" {
+			return 7
+		}
+		if !strings.Contains(os.Getenv("GIT_SSH_COMMAND"), "BatchMode=yes") {
+			return 8
+		}
+		fmt.Fprintln(os.Stderr, "fatal: could not read Username for 'https://secret:token@example.com': terminal prompts disabled")
+		return 1
+	}
+	fmt.Fprint(os.Stderr, "Username: ")
+	var answer string
+	if _, err := fmt.Fscanln(os.Stdin, &answer); err != nil || answer != "alice" {
+		return 9
+	}
+	fmt.Println("abc\trefs/heads/mpcm/state")
+	return 0
+}
+
 func TestNetworkGitInteraction(t *testing.T) {
 	dir := t.TempDir()
-	script := filepath.Join(dir, "git")
-	body := `#!/bin/sh
-case "$*" in
- *config*) exit 1;;
-esac
-if [ "$GIT_TERMINAL_PROMPT" = "0" ]; then
- [ "$GIT_ASKPASS" = "false" ] && [ "$GCM_INTERACTIVE" = "Never" ] && [ "$SSH_ASKPASS_REQUIRE" = "never" ] || exit 7
- case "$GIT_SSH_COMMAND" in *BatchMode=yes*) ;; *) exit 8;; esac
- echo "fatal: could not read Username for 'https://secret:token@example.com': terminal prompts disabled" >&2
- exit 1
-fi
-printf 'Username: ' >&2
-read answer
-[ "$answer" = "alice" ] || exit 9
-printf 'abc\trefs/heads/mpcm/state\n'
-`
-	if err := os.WriteFile(script, []byte(body), 0755); err != nil {
+	name := "git"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	executable, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+	body, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), body, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MPCM_TEST_FAKE_GIT", "1")
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GIT_SSH_COMMAND", "")
 	t.Setenv("GIT_TERMINAL_PROMPT", "1")

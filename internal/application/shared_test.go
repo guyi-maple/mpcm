@@ -64,7 +64,10 @@ func TestSharedMigrationWorktreesAndSync(t *testing.T) {
 	if !filepath.IsAbs(commonSource) {
 		commonSource = filepath.Join(source, commonSource)
 	}
-	if filepath.Clean(commonSource) != filepath.Clean(commonShared) {
+	// Windows 的 Git 可能返回长文件名，而临时目录使用 8.3 短文件名；比较文件身份。
+	sourceInfo, sourceErr := os.Stat(commonSource)
+	sharedInfo, sharedErr := os.Stat(commonShared)
+	if sourceErr != nil || sharedErr != nil || !os.SameFile(sourceInfo, sharedInfo) {
 		t.Fatalf("state uses another Git repository: %q %q", commonSource, commonShared)
 	}
 	if tracked := testGit(t, shared, "ls-files", ".project/locks"); strings.TrimSpace(tracked) != "" {
