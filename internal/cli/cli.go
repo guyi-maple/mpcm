@@ -32,7 +32,7 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	cmd.SetErr(stderr)
 	cmd.SetArgs(args)
 	cmd.PersistentFlags().StringVar(&root, "root", "", "project workspace root")
-	cmd.PersistentFlags().StringVar(&format, "format", "json", "output format: json or text")
+	cmd.PersistentFlags().StringVar(&format, "format", "text", "output format: json or text")
 	cmd.PersistentFlags().IntVar(&limit, "limit", 50, "maximum page size (1-200)")
 	cmd.PersistentFlags().StringVar(&cursor, "cursor", "", "pagination cursor")
 	cmd.PersistentPreRunE = func(c *cobra.Command, args []string) error {
@@ -53,8 +53,7 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}})
 	write := func(data any) error {
 		if format == "text" {
-			_, err := fmt.Fprintln(stdout, data)
-			return err
+			return output.WriteText(stdout, data)
 		}
 		return output.Write(stdout, output.Response{OK: true, Data: data})
 	}
@@ -496,7 +495,7 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		return write(map[string]bool{"valid": true})
 	}})
 	if err := cmd.Execute(); err != nil {
-		fmt.Fprintln(stderr, err)
+		fmt.Fprintf(stderr, "mpcm: %s\n", err)
 		code, exit := "INVALID_ARGUMENT", 2
 		if errors.Is(err, application.ErrStale) {
 			code, exit = "STALE_INDEX", 7
@@ -518,9 +517,7 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 				code, exit = "IO_ERROR", 6
 			}
 		}
-		if format == "text" {
-			fmt.Fprintf(stdout, "error: %s\n", err)
-		} else {
+		if format == "json" {
 			var details any
 			var conflict *application.VersionConflict
 			if errors.As(err, &conflict) {

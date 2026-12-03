@@ -1,5 +1,5 @@
-// Package view 将 mpcm 的 JSON 响应展示为终端可读文本。
-package view
+// Package output provides human-readable and JSON output.
+package output
 
 import (
 	"bytes"
@@ -9,59 +9,16 @@ import (
 	"sort"
 	"strings"
 	"text/tabwriter"
-
-	"mpcm/internal/cli"
 )
 
-type response struct {
-	OK    *bool           `json:"ok"`
-	Data  json.RawMessage `json:"data"`
-	Error *struct {
-		Code    string          `json:"code"`
-		Message string          `json:"message"`
-		Details json.RawMessage `json:"details"`
-	} `json:"error"`
-}
-
-// Execute 在进程内复用 mpcm 命令逻辑，并将响应转换为可读文本。
-func Execute(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	var out, diag bytes.Buffer
-	code := cli.ExecuteWithInput(args, stdin, &out, &diag)
-	var r response
-	decoder := json.NewDecoder(bytes.NewReader(out.Bytes()))
-	decoder.UseNumber()
-	if e := decoder.Decode(&r); e != nil || r.OK == nil {
-		_, _ = io.Copy(stdout, &out)
-		_, _ = io.Copy(stderr, &diag)
-		return code
+// WriteText 以稳定的文本格式输出数据，保留嵌套字段和分页信息。
+func WriteText(w io.Writer, data any) error {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return err
 	}
-	var extra any
-	if decoder.Decode(&extra) != io.EOF {
-		_, _ = io.Copy(stdout, &out)
-		_, _ = io.Copy(stderr, &diag)
-		return code
-	}
-	if !*r.OK {
-		if r.Error == nil {
-			_, _ = io.Copy(stdout, &out)
-			_, _ = io.Copy(stderr, &diag)
-			return code
-		}
-		fmt.Fprintf(stderr, "错误 [%s]：%s\n", r.Error.Code, r.Error.Message)
-		if len(r.Error.Details) > 0 && string(r.Error.Details) != "null" {
-			renderJSON(stderr, r.Error.Details)
-		}
-		diagnostic := strings.TrimSpace(diag.String())
-		if diagnostic != "" && diagnostic != r.Error.Message {
-			fmt.Fprintln(stderr, diagnostic)
-		}
-		return code
-	}
-	if len(r.Data) > 0 {
-		renderJSON(stdout, r.Data)
-	}
-	_, _ = io.Copy(stderr, &diag)
-	return code
+	renderJSON(w, raw)
+	return nil
 }
 
 // renderJSON 对通用响应递归排版，保留未知字段和分页游标。
@@ -96,7 +53,7 @@ func render(w io.Writer, v any, indent int) {
 		}
 	case []any:
 		if len(x) == 0 {
-			fmt.Fprintf(w, "%s（无）\n", pad)
+			fmt.Fprintf(w, "%s(none)\n", pad)
 			return
 		}
 		if table(w, x, pad) {
@@ -118,12 +75,12 @@ func render(w io.Writer, v any, indent int) {
 func scalar(v any) string {
 	switch x := v.(type) {
 	case nil:
-		return "—"
+		return "-"
 	case bool:
 		if x {
-			return "是"
+			return "true"
 		}
-		return "否"
+		return "false"
 	case string:
 		return x
 	default:

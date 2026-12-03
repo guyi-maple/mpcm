@@ -179,7 +179,7 @@ priority 枚举 high/normal/low，默认 normal。新任务初始 pending；定�
 
 ## 4. CLI 接口契约
 
-全局参数：`--root <path>` 指定项目目录，默认向上搜索最近的 `.project/project.yaml`；`--format json|text` 默认 json；`--limit` 默认 50、最大 200；`--cursor` 不透明分页游标。写入命令默认简短响应。所有业务数据输出 stdout，诊断输出 stderr，不输出彩色字符或进度条到 JSON。
+全局参数：`--root <path>` 指定项目目录，默认向上搜索最近的 `.project/project.yaml`；`--format json|text` 默认 text；`--limit` 默认 50、最大 200；`--cursor` 不透明分页游标。写入命令默认简短响应。所有业务数据输出 stdout，诊断输出 stderr，不输出彩色字符或进度条到 JSON。
 
 | 命令 | 行为 |
 |---|---|
