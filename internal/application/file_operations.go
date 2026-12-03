@@ -1,6 +1,7 @@
 package application
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 	pcmcontext "mpcm/internal/context"
 	"mpcm/internal/domain"
+	"mpcm/internal/output"
 	"mpcm/internal/repository"
 	"sort"
 	"strings"
@@ -43,11 +45,6 @@ func taskMap(ts []domain.StoredTask) map[string]domain.StoredTask {
 	}
 	return m
 }
-func ctxHash(root string, t domain.StoredTask, all []domain.StoredTask) string {
-	p, _, _ := repository.ReadProject(root)
-	b, _ := json.Marshal([]any{p.ID, t.Task, t.DesignRefs})
-	return "sha256:" + hash(b)
-}
 func Claim(ctx context.Context, root, id, actor string, lease time.Duration) (TaskChange, error) {
 	if strings.TrimSpace(actor) == "" || lease <= 0 || lease > 24*time.Hour {
 		return TaskChange{}, fmt.Errorf("invalid actor or lease")
@@ -79,7 +76,11 @@ func Claim(ctx context.Context, root, id, actor string, lease time.Duration) (Ta
 	t.State.SessionID = hex.EncodeToString(token)
 	t.State.LeaseUntil = time.Now().UTC().Add(lease).Format(time.RFC3339Nano)
 	t.State.UpdatedAt = nowUTC()
-	t.State.AcceptedContextHash = ctxHash(root, t, all)
+	assembled, err := assembleContext(root, t, all)
+	if err != nil {
+		return TaskChange{}, err
+	}
+	t.State.AcceptedContextHash = assembled.ContextHash
 	return TaskChange{t.ID, t.State.Status, t.State.Version, t.State.LeaseUntil, t.State.AcceptedContextHash, t.State.SessionID}, repository.WriteTask(root, t)
 }
 func Renew(ctx context.Context, root, id, actor, session string, version int, lease time.Duration) (TaskChange, error) {
@@ -275,6 +276,13 @@ func UpdateTasks(ctx context.Context, root string, updates []UpdateRequest) ([]T
 			t.State.Evidence = v
 		}
 		if u.Status == "completed" {
+			current, err := assembleContext(root, t, all)
+			if err != nil {
+				return nil, err
+			}
+			if current.ContextHash != t.State.AcceptedContextHash {
+				return nil, fmt.Errorf("%w: task context changed since claim", ErrConflict)
+			}
 			data, err := yaml.Marshal(t.State.Evidence)
 			if err != nil {
 				return nil, err
@@ -378,52 +386,122 @@ type TaskContext struct {
 	ContextHash  string              `json:"contextHash"`
 }
 
-func BuildContext(ctx context.Context, root, id string, max int) (TaskContext, error) {
-	s, e := repository.OpenFileSession(ctx, root)
-	if e != nil {
-		return TaskContext{}, e
+// BudgetError 包含完整输出所需的 UTF-8 字节数估计。
+type BudgetError struct {
+	Required int
+	Limit    int
+}
+
+func (e *BudgetError) Error() string {
+	return fmt.Sprintf("context budget exceeded: need %d bytes, limit %d", e.Required, e.Limit)
+}
+func (e *BudgetError) Unwrap() error { return ErrBudget }
+
+// assembleContext 在工作区锁内读取当前任务及直接依赖的必要章节。
+func assembleContext(root string, t domain.StoredTask, all []domain.StoredTask) (TaskContext, error) {
+	p, _, err := repository.ReadProject(root)
+	if err != nil {
+		return TaskContext{}, err
 	}
-	defer s.Close()
-	all, e := repository.AllTasks(root)
-	if e != nil {
-		return TaskContext{}, e
+	o := TaskContext{TaskID: t.ID, Project: map[string]any{"objective": p.Objective, "constraints": p.Constraints, "technology": p.Technology}, Task: t.Task, Sections: []ContextSection{}, Dependencies: []ContextDependency{}, Omitted: []string{}}
+	byID := taskMap(all)
+	sources := []domain.StoredTask{t}
+	for _, id := range t.Dependencies {
+		dep, ok := byID[id]
+		if !ok {
+			return o, fmt.Errorf("unresolved task dependency %s", id)
+		}
+		o.Dependencies = append(o.Dependencies, ContextDependency{id, dep.State.Status})
+		sources = append(sources, dep)
 	}
-	var d TaskDetail
-	found := false
-	for _, t := range all {
-		if t.ID == id {
-			d = TaskDetail{Task: t.Task, Module: t.ModuleID, Status: t.State.Status, Version: t.State.Version, State: t.State}
-			found = true
-			break
+	// 同一章节只读取一次，并记录当前任务和直接依赖各自的引用来源。
+	refs := map[string]int{}
+	designCache := map[string][]byte{}
+	sectionCache := map[string]map[string]pcmcontext.Section{}
+	for _, task := range sources {
+		for _, ref := range task.DesignRefs {
+			key := ref.Module + "/" + ref.Section
+			if ix, ok := refs[key]; ok {
+				o.Sections[ix].TaskIDs = append(o.Sections[ix].TaskIDs, task.ID)
+				continue
+			}
+			if _, ok := designCache[ref.Module]; !ok {
+				data, e := repository.ReadDesignFile(root, ref.Module)
+				if e != nil {
+					return o, e
+				}
+				sections, e := pcmcontext.Sections(data)
+				if e != nil {
+					return o, e
+				}
+				designCache[ref.Module] = data
+				sectionCache[ref.Module] = map[string]pcmcontext.Section{}
+				for _, sec := range sections {
+					sectionCache[ref.Module][sec.ID] = sec
+				}
+			}
+			sec, ok := sectionCache[ref.Module][ref.Section]
+			if !ok {
+				return o, fmt.Errorf("unresolved design reference %s", key)
+			}
+			data := designCache[ref.Module]
+			refs[key] = len(o.Sections)
+			o.Sections = append(o.Sections, ContextSection{ref.Module, sec.ID, sec.Hash, string(data[sec.Start:sec.End]), []string{task.ID}})
 		}
 	}
-	if !found {
+	// 哈希只包含定义和设计内容，不包含可变的运行状态或预算。
+	definitions := make([]domain.Task, 0, len(sources))
+	for _, item := range sources {
+		definitions = append(definitions, item.Task)
+	}
+	canonical, err := json.Marshal(struct {
+		Project  domain.Project   `json:"project"`
+		Tasks    []domain.Task    `json:"tasks"`
+		Sections []ContextSection `json:"sections"`
+	}{p, definitions, o.Sections})
+	if err != nil {
+		return o, err
+	}
+	o.ContextHash = "sha256:" + hash(canonical)
+	return o, nil
+}
+func BuildContext(ctx context.Context, root, id string, max int) (TaskContext, error) {
+	if max < 1 {
+		return TaskContext{}, fmt.Errorf("max-tokens must be positive")
+	}
+	lock, err := repository.OpenFileSession(ctx, root)
+	if err != nil {
+		return TaskContext{}, err
+	}
+	defer lock.Close()
+	all, err := repository.AllTasks(root)
+	if err != nil {
+		return TaskContext{}, err
+	}
+	t, ok := taskMap(all)[id]
+	if !ok {
 		return TaskContext{}, fmt.Errorf("task not found: %s", id)
 	}
-	p, _, e := repository.ReadProject(root)
-	if e != nil {
-		return TaskContext{}, e
+	o, err := assembleContext(root, t, all)
+	if err != nil {
+		return o, err
 	}
-	o := TaskContext{TaskID: id, Project: map[string]any{"objective": p.Objective, "constraints": p.Constraints, "technology": p.Technology}, Task: d.Task, Sections: []ContextSection{}, Dependencies: []ContextDependency{}, Omitted: []string{}, ContextHash: ctxHash(root, domain.StoredTask{Task: d.Task}, nil)}
-	m := taskMap(all)
-	for _, dep := range d.Task.Dependencies {
-		if x, ok := m[dep]; ok {
-			o.Dependencies = append(o.Dependencies, ContextDependency{dep, x.State.Status})
+	// 序列化整个响应并反复计算，直到 estimated 自身的位数稳定。
+	estimated := 0
+	for {
+		o.Budget = map[string]any{"requested": max, "estimated": estimated, "method": "utf8-byte-proxy", "complete": true}
+		var buf bytes.Buffer
+		if err = output.Write(&buf, output.Response{OK: true, Data: o}); err != nil {
+			return o, err
 		}
-	}
-	for _, ref := range d.Task.DesignRefs {
-		b, _ := repository.ReadDesignFile(root, ref.Module)
-		ss, _ := pcmcontext.Sections(b)
-		for _, x := range ss {
-			if x.ID == ref.Section {
-				o.Sections = append(o.Sections, ContextSection{ref.Module, x.ID, x.Hash, string(b[x.Start:x.End]), []string{id}})
-			}
+		n := buf.Len()
+		if n == estimated {
+			break
 		}
+		estimated = n
 	}
-	raw, _ := json.Marshal(o)
-	o.Budget = map[string]any{"requested": max, "estimated": len(raw), "method": "utf8-byte-proxy", "complete": len(raw) <= max}
-	if len(raw) > max {
-		return o, ErrBudget
+	if estimated > max {
+		return o, &BudgetError{Required: estimated, Limit: max}
 	}
 	return o, nil
 }

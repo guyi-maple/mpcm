@@ -607,6 +607,10 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		}
 		if format == "json" {
 			var details any
+			var budget *application.BudgetError
+			if errors.As(err, &budget) {
+				details = map[string]int{"required": budget.Required, "limit": budget.Limit}
+			}
 			var conflict *application.VersionConflict
 			if errors.As(err, &conflict) {
 				details = map[string]int{"currentVersion": conflict.Current}

@@ -3,7 +3,7 @@
 > 版本：1.0（实施基线） | 交付对象：Codex、Claude Code 等 Coding Agent
 > 本文是待实现的工程规范，不代表 CLI 已经实现或性能已经实测。
 
-> **设计变更（待实现）**：P3-01 优先采用纯文件存储。每个任务独立保存定义与运行状态，查询直接读取文件；不使用 SQLite、数据库双写或导出快照。旧工作区运行状态无需迁移。本文中历史 SQLite 实施任务仅用于说明已完成的旧实现；与本变更冲突时以纯文件设计为准。当前代码仍使用 SQLite，尚未实现本变更。
+> **实施状态**：当前使用纯文件存储，每个任务独立保存定义与状态，不依赖 SQLite。本文包含目标设计和尚未实现的命令；当前可用功能以 README 和 CLI 帮助为准。
 
 ## 1. 项目目标与范围
 
@@ -178,6 +178,8 @@ priority 枚举 high/normal/low，默认 normal。新任务初始 pending；定�
 `state` 至少包含 `status`、递增的 `version`、`updatedAt`，以及按状态需要保存的 `owner`、`sessionId`、`leaseUntil`、`reason`、`acceptedContextHash` 和完整验收证据。证据与状态同文件更新，确保复制后可以继续验收；事件历史及交接信息如需保留，也应明确存入受版本管理的文件。时间使用 UTC RFC3339。未知字段、重复键、非法 ID 和不完整状态拒绝读取，避免静默丢失信息。
 
 ## 4. CLI 接口契约
+
+本节描述目标接口，其中部分命令尚未实现；实际可用命令以 `mpcm --help` 为准。
 
 全局参数：`--root <path>` 指定项目目录，默认向上搜索最近的 `.project/project.yaml`；`--format json|text` 默认 text；`--limit` 默认 50、最大 200；`--cursor` 不透明分页游标。写入命令默认简短响应。所有业务数据输出 stdout，诊断输出 stderr，不输出彩色字符或进度条到 JSON。
 
