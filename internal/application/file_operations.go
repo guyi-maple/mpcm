@@ -368,7 +368,7 @@ type ContextSection struct {
 	Module  string   `json:"module"`
 	Section string   `json:"section"`
 	Hash    string   `json:"hash"`
-	Content string   `json:"content"`
+	Content string   `json:"content,omitempty"`
 	TaskIDs []string `json:"taskIds"`
 }
 type ContextDependency struct {
@@ -466,6 +466,11 @@ func assembleContext(root string, t domain.StoredTask, all []domain.StoredTask) 
 	return o, nil
 }
 func BuildContext(ctx context.Context, root, id string, max int) (TaskContext, error) {
+	return BuildContextIncremental(ctx, root, id, max, nil)
+}
+
+// BuildContextIncremental 仅在调用者显式确认持有旧内容后使用清单。
+func BuildContextIncremental(ctx context.Context, root, id string, max int, known map[string]string) (TaskContext, error) {
 	if max < 1 {
 		return TaskContext{}, fmt.Errorf("max-tokens must be positive")
 	}
@@ -485,6 +490,14 @@ func BuildContext(ctx context.Context, root, id string, max int) (TaskContext, e
 	o, err := assembleContext(root, t, all)
 	if err != nil {
 		return o, err
+	}
+	for i := range o.Sections {
+		sec := &o.Sections[i]
+		key := sec.Module + "/" + sec.Section
+		if known[key] != "" && known[key] == sec.Hash {
+			sec.Content = ""
+			o.Omitted = append(o.Omitted, key)
+		}
 	}
 	// 序列化整个响应并反复计算，直到 estimated 自身的位数稳定。
 	estimated := 0

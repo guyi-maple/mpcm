@@ -24,7 +24,19 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 }
 
 // ExecuteWithInput 支持在同一进程内复用命令，并显式注入标准输入。
+type countingWriter struct {
+	out   io.Writer
+	bytes int64
+}
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	n, err := w.out.Write(p)
+	w.bytes += int64(n)
+	return n, err
+}
 func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	counter := &countingWriter{out: stdout}
+	stdout = counter
 	var format, root, cursor string
 	var limit int
 	cmd := &cobra.Command{Use: "mpcm", Short: "Manage project context and tasks", SilenceErrors: true, SilenceUsage: true}
@@ -136,6 +148,21 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	syncCmd.Flags().BoolVar(&syncCheck, "check", false, "check remote access without writing")
 	syncCmd.Flags().BoolVar(&syncNoInteractive, "no-interactive", false, "disable authentication prompts")
 	cmd.AddCommand(syncCmd)
+	defer func() {
+		selected, _, err := cmd.Find(args)
+		if err != nil || selected == nil || selected == cmd || selected.Name() == "stats" || selected.Name() == "help" || selected.Name() == "completion" || counter.bytes == 0 {
+			return
+		}
+		cwd, e := os.Getwd()
+		if e != nil {
+			return
+		}
+		dir, e := workspace.Discover(root, cwd)
+		if e != nil {
+			return
+		}
+		_ = application.RecordOutput(context.Background(), dir, selected.CommandPath(), counter.bytes)
+	}()
 	var file string
 	initCmd := &cobra.Command{Use: "init", Short: "Initialize a project", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
 		var r io.Reader
@@ -495,18 +522,37 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}
 	task.AddCommand(taskUpdate)
 	var maxTokens int
+	var manifestFile string
+	var reuseKnown bool
 	contextCmd := &cobra.Command{Use: "context ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		dir, err := workspaceRoot()
 		if err != nil {
 			return err
 		}
-		data, err := application.BuildContext(context.Background(), dir, args[0], maxTokens)
+		if (manifestFile != "") != reuseKnown {
+			return fmt.Errorf("--known-manifest and --reuse-known must be provided together")
+		}
+		var known map[string]string
+		if manifestFile != "" {
+			f, e := os.Open(manifestFile)
+			if e != nil {
+				return e
+			}
+			defer f.Close()
+			known, e = application.ReadManifest(f)
+			if e != nil {
+				return e
+			}
+		}
+		data, err := application.BuildContextIncremental(context.Background(), dir, args[0], maxTokens, known)
 		if err != nil {
 			return err
 		}
 		return write(data)
 	}}
 	contextCmd.Flags().IntVar(&maxTokens, "max-tokens", 6000, "UTF-8 byte proxy budget")
+	contextCmd.Flags().StringVar(&manifestFile, "known-manifest", "", "JSON section hash manifest")
+	contextCmd.Flags().BoolVar(&reuseKnown, "reuse-known", false, "confirm known sections remain in the current context")
 	task.AddCommand(contextCmd)
 	var bulkModule, bulkPath string
 	bulk := &cobra.Command{Use: "bulk-update", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
@@ -541,6 +587,33 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	_ = bulk.MarkFlagRequired("file")
 	task.AddCommand(bulk)
 	cmd.AddCommand(task)
+	var searchQuery, searchModule string
+	search := &cobra.Command{Use: "search", Short: "Search tasks and design sections", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		dir, e := workspaceRoot()
+		if e != nil {
+			return e
+		}
+		page, e := application.Search(context.Background(), dir, searchQuery, searchModule, limit, cursor)
+		if e != nil {
+			return e
+		}
+		return write(page)
+	}}
+	search.Flags().StringVar(&searchQuery, "query", "", "search text")
+	search.Flags().StringVar(&searchModule, "module", "", "module ID")
+	_ = search.MarkFlagRequired("query")
+	cmd.AddCommand(search)
+	cmd.AddCommand(&cobra.Command{Use: "stats", Short: "Summarize local output volume", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+		dir, e := workspaceRoot()
+		if e != nil {
+			return e
+		}
+		stats, e := application.ReadOutputStats(context.Background(), dir)
+		if e != nil {
+			return e
+		}
+		return write(stats)
+	}})
 	var details bool
 	statusCmd := &cobra.Command{Use: "status", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
 		dir, err := workspaceRoot()

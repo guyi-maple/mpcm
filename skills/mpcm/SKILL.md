@@ -9,7 +9,7 @@ description: 管理软件项目目标、模块设计、依赖及任务状态，�
 
 - 使用 mpcm 管理项目知识和任务。任务 YAML 是状态来源；通过 CLI 修改状态以执行版本和本地锁检查。运行前检查 `~/.local/bin/mpcm` 是否可用；缺失时告知用户，不自动下载安装。
 - 默认读取摘要、当前任务和必要设计章节；遵守全局约束和验收标准。上下文不足时按需查询，不猜测。新会话重新获取必要上下文；当前会话已读取且哈希未变的内容无需重复读取。
-- CLI 默认输出文本；脚本和 Agent 使用 `--format json` 获取结构化输出。项目目录以外使用 `--root`；具体参数以子命令 `--help` 为准。
+- CLI 默认输出文本；脚本和 Agent 使用 `--format json` 获取结构化输出。`mpcm search --query <关键词>` 搜索任务和设计章节；`mpcm stats` 查看本机输出量统计。项目目录以外使用 `--root`；具体参数以子命令 `--help` 为准。
 
 ## 初始化
 
@@ -22,7 +22,7 @@ description: 管理软件项目目标、模块设计、依赖及任务状态，�
 ## 持续开发
 
 1. 用 `status` 查看摘要；用户指定任务时直接使用 `task get`，否则用 `task next` 查找可执行任务，并通过 `task claim` 领取；只有领取成功的会话才能开始任务。已配置共享状态的关联 worktree 共用本地锁；不同机器不共享本地锁。
-2. 记录 `task claim` 返回的 `sessionId`；每次续租以及 running/review 状态变更都传入 `--session` 和领取时的 actor，禁止多个会话共享该 ID。使用 `task context` 和必要的 `module design` 读取总体规划摘要、当前任务及其直接依赖任务引用的设计，记录返回的 `contextHash`；章节中的 `taskIds` 标识引用来源。检查输出是否包含所有必需信息；不足时按需读取，不假装上下文完整。
+2. 记录 `task claim` 返回的 `sessionId`；每次续租以及 running/review 状态变更都传入 `--session` 和领取时的 actor，禁止多个会话共享该 ID。使用 `task context` 和必要的 `module design` 读取总体规划摘要、当前任务及其直接依赖任务引用的设计，记录返回的 `contextHash`；章节中的 `taskIds` 标识引用来源。检查输出是否包含所有必需信息；不足时按需读取，不假装上下文完整。仅当当前会话仍完整持有此前章节正文时，才可同时传入 `--known-manifest`（JSON 章节哈希清单）与 `--reuse-known`；新会话必须读取完整内容。
 3. 只读取相关源代码，实施任务并执行真实测试。如需改变设计，说明原因和影响，遵循用户指令和项目协作要求；`module patch` 和 `module replace-design` 尚不可用；停止自动设计变更并说明限制，不得声称替换已完成。
 4. 使用实际返回的版本号和 actor 调用 `task update`，提交 review 时生成真实验收证据；只有验收满足时才标记 completed。证据字段见 [定义格式](references/schemas.md)，不得虚构测试结果。
 5. 阻塞时记录原因；未完成时向用户说明进度和交接信息，不伪造完成状态。结束时报告任务 ID、状态、测试结果及剩余风险。
