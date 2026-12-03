@@ -98,7 +98,8 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		return write(map[string]string{"path": target, "branch": "mpcm/state"})
 	}})
 	cmd.AddCommand(sharedCmd)
-	cmd.AddCommand(&cobra.Command{Use: "sync", Short: "Commit and synchronize shared project state", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
+	var syncCheck, syncNoInteractive bool
+	syncCmd := &cobra.Command{Use: "sync", Short: "Commit and synchronize shared project state", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
 		cwd, err := os.Getwd()
 		if err != nil {
 			return err
@@ -118,12 +119,23 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if dir != shared {
 			return fmt.Errorf("shared state is not configured; run mpcm state migrate first")
 		}
-		rev, err := application.SyncShared(context.Background(), dir)
+		opts := application.SyncOptions{Interactive: !syncNoInteractive && isTerminal(stdin), Stdin: stdin, Stderr: stderr}
+		if syncCheck {
+			result, err := application.CheckShared(c.Context(), dir, opts)
+			if err != nil {
+				return err
+			}
+			return write(result)
+		}
+		rev, err := application.SyncSharedWithOptions(c.Context(), dir, opts)
 		if err != nil {
 			return err
 		}
 		return write(map[string]string{"revision": rev})
-	}})
+	}}
+	syncCmd.Flags().BoolVar(&syncCheck, "check", false, "check remote access without writing")
+	syncCmd.Flags().BoolVar(&syncNoInteractive, "no-interactive", false, "disable authentication prompts")
+	cmd.AddCommand(syncCmd)
 	var file string
 	initCmd := &cobra.Command{Use: "init", Short: "Initialize a project", Args: cobra.NoArgs, RunE: func(c *cobra.Command, args []string) error {
 		var r io.Reader
@@ -567,7 +579,13 @@ func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	if err := cmd.Execute(); err != nil {
 		fmt.Fprintf(stderr, "mpcm: %s\n", err)
 		code, exit := "INVALID_ARGUMENT", 2
-		if errors.Is(err, application.ErrStale) {
+		var syncErr *application.SyncError
+		if errors.As(err, &syncErr) {
+			code, exit = syncErr.Code, 6
+		}
+		if errors.As(err, &syncErr) {
+			// 同步错误使用稳定代码供脚本判断。
+		} else if errors.Is(err, application.ErrStale) {
 			code, exit = "STALE_INDEX", 7
 		} else if errors.Is(err, application.ErrConflict) {
 			code, exit = "VERSION_CONFLICT", 4

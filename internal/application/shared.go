@@ -161,6 +161,10 @@ func MigrateShared(ctx context.Context, source string) (string, error) {
 
 // SyncShared 只提交状态目录，拒绝分叉，不自动合并任务冲突。
 func SyncShared(ctx context.Context, root string) (string, error) {
+	return SyncSharedWithOptions(ctx, root, SyncOptions{})
+}
+
+func SyncSharedWithOptions(ctx context.Context, root string, opts SyncOptions) (string, error) {
 	lock, err := repository.OpenFileSession(ctx, root)
 	if err != nil {
 		return "", err
@@ -195,22 +199,22 @@ func SyncShared(ctx context.Context, root string) (string, error) {
 			return "", err
 		}
 	}
-	remote, err := gitCommand(root, "ls-remote", "--heads", "origin", "refs/heads/mpcm/state")
+	remote, err := networkGit(ctx, root, opts, "ls-remote", "--heads", "origin", "refs/heads/mpcm/state")
 	if err != nil {
 		return "", err
 	}
 	if remote != "" {
-		if _, err = gitCommand(root, "fetch", "--no-tags", "origin", "refs/heads/mpcm/state:refs/remotes/origin/mpcm-state"); err != nil {
+		if _, err = networkGit(ctx, root, opts, "fetch", "--no-tags", "origin", "refs/heads/mpcm/state:refs/remotes/origin/mpcm-state"); err != nil {
 			return "", err
 		}
 		if _, err = gitCommand(root, "merge", "--ff-only", "refs/remotes/origin/mpcm-state"); err != nil {
-			return "", fmt.Errorf("state branches diverged; local commit retained; resolve explicitly: %w", err)
+			return "", &SyncError{Code: "SYNC_DIVERGED", Message: "state branches diverged; local commit retained; resolve explicitly"}
 		}
 	}
 	if err = validateUnlocked(root); err != nil {
 		return "", fmt.Errorf("synchronized state invalid; local changes retained: %w", err)
 	}
-	if _, err = gitCommand(root, "push", "origin", "HEAD:refs/heads/mpcm/state"); err != nil {
+	if _, err = networkGit(ctx, root, opts, "push", "origin", "HEAD:refs/heads/mpcm/state"); err != nil {
 		return "", fmt.Errorf("state push failed; local commit retained: %w", err)
 	}
 	return gitCommand(root, "rev-parse", "HEAD")

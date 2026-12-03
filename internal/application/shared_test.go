@@ -81,6 +81,14 @@ func TestSharedMigrationWorktreesAndSync(t *testing.T) {
 			t.Fatalf("discover: %s %v", got, err)
 		}
 	}
+	headBefore := testGit(t, shared, "rev-parse", "HEAD")
+	check, err := CheckShared(ctx, shared, SyncOptions{})
+	if err != nil || check.BranchExists || check.WriteAccess != "not_checked" {
+		t.Fatalf("check: %+v %v", check, err)
+	}
+	if headAfter := testGit(t, shared, "rev-parse", "HEAD"); headAfter != headBefore {
+		t.Fatal("check changed branch")
+	}
 	if _, err = Claim(ctx, shared, "A", "actor", time.Hour); err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +97,10 @@ func TestSharedMigrationWorktreesAndSync(t *testing.T) {
 	}
 	if _, err = SyncShared(ctx, shared); err != nil {
 		t.Fatal(err)
+	}
+	result, err := CheckShared(ctx, shared, SyncOptions{})
+	if err != nil || !result.BranchExists {
+		t.Fatalf("published branch check: %+v %v", result, err)
 	}
 	testGit(t, source, "fetch", "origin", "refs/heads/mpcm/state")
 	testGit(t, source, "cat-file", "-e", "FETCH_HEAD:.project/modules/core/task-A.yaml")
