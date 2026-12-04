@@ -74,22 +74,17 @@ type CoordinationProvider interface {
 	EndWrite(context.Context, string, string, bool) (LeaseRecord, error)
 }
 
-// ReferenceStore persists task-to-section associations independently of task backends.
-type ReferenceStore interface {
-	Get(context.Context, string, string) ([]string, bool, error)
-	Put(context.Context, string, string, []string) error
-}
-
-// DesignStore 存取整体设计及稳定章节 ID。
-type DesignStore interface {
-	Get(context.Context) (Design, error)
-	Put(context.Context, Design) error
+// StorageProvider stores project design and task-to-section associations.
+type StorageProvider interface {
+	GetDesign(context.Context) (Design, error)
+	PutDesign(context.Context, Design) error
+	GetReferences(context.Context, string, string) ([]string, bool, error)
+	PutReferences(context.Context, string, string, []string) error
 }
 type Service struct {
 	Tasks         TaskProvider
 	Coordination  CoordinationProvider
-	Designs       DesignStore
-	References    ReferenceStore
+	Storage       StorageProvider
 	TaskNamespace string
 }
 
@@ -101,9 +96,9 @@ func (s Service) List(c context.Context) ([]Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.References != nil {
+	if s.Storage != nil {
 		for i := range tasks {
-			refs, _, e := s.References.Get(c, s.TaskNamespace, tasks[i].ID)
+			refs, _, e := s.Storage.GetReferences(c, s.TaskNamespace, tasks[i].ID)
 			if e != nil {
 				return nil, e
 			}
@@ -120,8 +115,8 @@ func (s Service) Get(c context.Context, id string) (Task, error) {
 	if err != nil {
 		return t, err
 	}
-	if s.References != nil {
-		refs, _, e := s.References.Get(c, s.TaskNamespace, id)
+	if s.Storage != nil {
+		refs, _, e := s.Storage.GetReferences(c, s.TaskNamespace, id)
 		if e != nil {
 			return Task{}, e
 		}
@@ -139,28 +134,28 @@ func (s Service) Create(c context.Context, t Task) (Task, error) {
 	return s.Tasks.Create(c, t)
 }
 func (s Service) Design(c context.Context) (Design, error) {
-	if s.Designs == nil {
+	if s.Storage == nil {
 		return Design{}, ErrNotConfigured
 	}
-	return s.Designs.Get(c)
+	return s.Storage.GetDesign(c)
 }
 func (s Service) SaveDesign(c context.Context, d Design) error {
-	if s.Designs == nil {
+	if s.Storage == nil {
 		return ErrNotConfigured
 	}
 	if d.Overview == "" {
 		return errors.New("overview is required")
 	}
-	return s.Designs.Put(c, d)
+	return s.Storage.PutDesign(c, d)
 }
 func (s Service) SetRefs(c context.Context, id, version string, refs []string, credential string, token uint64) (Task, error) {
-	if s.Tasks == nil || s.Designs == nil {
+	if s.Tasks == nil || s.Storage == nil {
 		return Task{}, ErrNotConfigured
 	}
 	if version == "" {
 		return Task{}, errors.New("expected version is required")
 	}
-	d, e := s.Designs.Get(c)
+	d, e := s.Storage.GetDesign(c)
 	if e != nil {
 		return Task{}, e
 	}
@@ -169,7 +164,7 @@ func (s Service) SetRefs(c context.Context, id, version string, refs []string, c
 			return Task{}, fmt.Errorf("design section %q not found", r)
 		}
 	}
-	if s.References == nil || s.TaskNamespace == "" {
+	if s.Storage == nil || s.TaskNamespace == "" {
 		return Task{}, ErrNotConfigured
 	}
 	return s.write(c, id, credential, token, func() (Task, error) {
@@ -180,7 +175,7 @@ func (s Service) SetRefs(c context.Context, id, version string, refs []string, c
 		if t.Version != version {
 			return Task{}, errors.New("version conflict")
 		}
-		if err = s.References.Put(c, s.TaskNamespace, id, refs); err != nil {
+		if err = s.Storage.PutReferences(c, s.TaskNamespace, id, refs); err != nil {
 			return Task{}, err
 		}
 		t.DesignRefs = refs
@@ -188,14 +183,14 @@ func (s Service) SetRefs(c context.Context, id, version string, refs []string, c
 	})
 }
 func (s Service) Context(c context.Context, id string) (TaskContext, error) {
-	if s.Tasks == nil || s.Designs == nil {
+	if s.Tasks == nil || s.Storage == nil {
 		return TaskContext{}, ErrNotConfigured
 	}
 	t, e := s.Get(c, id)
 	if e != nil {
 		return TaskContext{}, e
 	}
-	d, e := s.Designs.Get(c)
+	d, e := s.Storage.GetDesign(c)
 	if e != nil {
 		return TaskContext{}, e
 	}

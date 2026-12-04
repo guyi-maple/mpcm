@@ -1,6 +1,6 @@
 # 架构与技术方案
 
-Task Provider 管理任务，提供普通读写，不要求事务或 CAS。CLI 管理设计文档及任务与章节的关联。Coordination Provider 管理任务的租约和写入预留，不提供跨存储事务。DesignStore 管理整体设计。
+Task Provider 管理任务，提供普通读写，不要求事务或 CAS。CLI 管理设计文档及任务与章节的关联。Coordination Provider 管理任务的租约和写入预留，不提供跨存储事务。Storage Provider 管理整体设计和任务章节关联。
 
 Git 协调实现使用共享仓库中每任务一个 ref，并用 `git update-ref` 的旧值检查实现 CAS。所有参与者必须访问同一个仓库；独立克隆不构成协调。调用流程为 Agent 或开发者 → CLI → Coordination Provider / Task Provider。CLI 通过 Coordination Provider 接口领取、续期和协调写入，不直接执行 Git 操作；Git ref CAS 是 Coordination Provider 的一种实现。CLI 是受控写入入口，不要求独立的常驻服务。项目范围内的任务写入均通过 CLI 入口协调。
 
@@ -16,4 +16,4 @@ Git 协调实现使用共享仓库中每任务一个 ref，并用 `git update-re
 
 `task lease claim ID --owner NAME` 输出凭证和 fencing token，妥善保存凭证。`task refs` 和 `task transition` 需要 `--credential` 和 `--fence`。`task lease renew` 续期，`task lease release` 在确认任务操作结束后释放。`task lease get` 查看状态；`task lease recover` 在用户确认原 Agent 停止后启动恢复，`task lease finish-recovery --confirm-reconciled` 在人工核实旧请求已经终止且任务状态已核对后开放重新领取。
 
-通过 `provider task connect yaml --path PATH` 和 `provider coordination connect git --path PATH` 保存项目配置，后续 CLI 命令使用统一的 TaskProvider 和 CoordinationProvider 接口。配置默认存放在当前目录的 `.mpcm/providers.yaml`，可用 `MPCM_CONFIG` 指定其他文件。YAML Task Provider 使用文件级锁与临时文件替换；状态流转为 `todo → doing → done`。Git 协调仓库需事先创建。设计与引用由 CLI 管理，默认分别保存在配置文件同目录的 `design.yaml` 与 `designrefs.yaml`。多机器使用时须让这些文件位于相同的共享存储；Git 协调记录不会同步它们。
+通过 `provider task connect yaml --path PATH` 和 `provider coordination connect git --path PATH` 保存项目配置，后续 CLI 命令使用统一的 TaskProvider 和 CoordinationProvider 接口。配置默认存放在当前目录的 `.mpcm/providers.yaml`，可用 `MPCM_CONFIG` 指定其他文件。YAML Task Provider 使用文件级锁与临时文件替换；状态流转为 `todo → doing → done`。Git 协调仓库需事先创建。通过 `provider storage connect file --path PATH` 可指定本地 Storage Provider 的目录；若未显式配置，默认使用配置文件所在目录。`file` 实现分别保存 `design.yaml` 与 `designrefs.yaml`。多机器使用时须让这些文件位于相同的共享存储；Git 协调记录不会同步它们。

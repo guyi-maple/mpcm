@@ -18,8 +18,6 @@ import (
 
 type Store struct{ Path string }
 
-var _ core.DesignStore = Store{}
-
 type document struct {
 	Overview string            `yaml:"overview"`
 	Sections map[string]string `yaml:"sections"`

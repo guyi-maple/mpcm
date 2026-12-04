@@ -47,7 +47,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	}
 	providers := &cobra.Command{Use: "provider", Short: "Configure providers"}
 	root.AddCommand(providers)
-	for _, kind := range []string{"task", "coordination"} {
+	for _, kind := range []string{"task", "coordination", "storage"} {
 		kind := kind
 		group := &cobra.Command{Use: kind + " [command]", DisableFlagParsing: true, Annotations: map[string]string{"provider-connect": "true"}, RunE: func(c *cobra.Command, args []string) error {
 			if len(args) > 0 && args[0] == "connect" {

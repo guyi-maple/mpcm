@@ -14,7 +14,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"mpcm/internal/core"
-	"mpcm/internal/designrefs"
+	"mpcm/internal/filestorage"
 	"mpcm/internal/gitcoordination"
 )
 
@@ -49,7 +49,7 @@ func New(path string) (core.Service, error) {
 		return core.Service{}, fmt.Errorf("invalid test coordination repository: %w: %s", err, out)
 	}
 	s := &store{path: path}
-	return core.Service{Tasks: tasks{s}, Coordination: gitcoordination.Provider{Repo: repo}, Designs: designs{s}, References: designrefs.Store{Path: path + ".refs.yaml"}, TaskNamespace: "test:" + path}, nil
+	return core.Service{Tasks: tasks{s}, Coordination: gitcoordination.Provider{Repo: repo}, Storage: filestorage.Provider{Dir: path + ".storage"}, TaskNamespace: "test:" + path}, nil
 }
 func (s *store) withState(ctx context.Context, write bool, fn func(*state) error) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {

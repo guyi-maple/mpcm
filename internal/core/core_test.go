@@ -5,10 +5,21 @@ import (
 	"testing"
 )
 
-type designStub struct{ d Design }
+type designStub struct {
+	d    Design
+	task *taskStub
+}
 
-func (d *designStub) Get(context.Context) (Design, error)   { return d.d, nil }
-func (d *designStub) Put(_ context.Context, v Design) error { d.d = v; return nil }
+func (d *designStub) GetDesign(context.Context) (Design, error)   { return d.d, nil }
+func (d *designStub) PutDesign(_ context.Context, v Design) error { d.d = v; return nil }
+
+func (d *designStub) GetReferences(context.Context, string, string) ([]string, bool, error) {
+	return d.task.t.DesignRefs, true, nil
+}
+func (d *designStub) PutReferences(_ context.Context, _, _ string, refs []string) error {
+	d.task.t.DesignRefs = refs
+	return nil
+}
 
 type taskStub struct{ t Task }
 
@@ -26,7 +37,7 @@ func (s *taskStub) UpdateStatus(_ context.Context, t Transition) (Task, error) {
 func TestContextAndReferences(t *testing.T) {
 	c := context.Background()
 	ts := &taskStub{t: Task{ID: "1", DesignRefs: []string{"api"}}}
-	s := Service{Tasks: ts, Designs: &designStub{d: Design{Overview: "overview", Sections: map[string]string{"api": "details"}}}}
+	s := Service{Tasks: ts, Storage: &designStub{d: Design{Overview: "overview", Sections: map[string]string{"api": "details"}}, task: ts}, TaskNamespace: "test"}
 	v, e := s.Context(c, "1")
 	if e != nil || v.Overview != "overview" || v.Details["api"] != "details" {
 		t.Fatalf("context: %#v %v", v, e)

@@ -234,6 +234,11 @@ func TestConfiguredDesignReferences(t *testing.T) {
 	}
 	run("", 0, "provider", "task", "connect", "yaml", "--path", filepath.Join(dir, "tasks.yaml"))
 	run("", 0, "provider", "coordination", "connect", "git", "--path", repo)
+	storageDir := filepath.Join(dir, "custom-storage")
+	run("", 0, "provider", "storage", "connect", "file", "--path", storageDir)
+	if out := run("", 0, "provider", "storage", "info"); !strings.Contains(out, storageDir) {
+		t.Fatal(out)
+	}
 	section := filepath.Join(dir, "api.txt")
 	if err := os.WriteFile(section, []byte("API details"), 0600); err != nil {
 		t.Fatal(err)
@@ -251,6 +256,18 @@ func TestConfiguredDesignReferences(t *testing.T) {
 	run("", 0, "task", "refs", "1", "--version", "1", "--ref", "api", "--credential", lease.Credential, "--fence", fmt.Sprint(lease.Fence))
 	got := run("", 0, "task", "context", "1")
 	if !strings.Contains(got, "API details") || !strings.Contains(got, "Overview") {
+		t.Fatal(got)
+	}
+	for _, file := range []string{"design.yaml", "designrefs.yaml"} {
+		if _, err := os.Stat(filepath.Join(storageDir, file)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := filepath.Join(dir, "other-storage")
+	run("", 0, "provider", "storage", "connect", "file", "--path", other)
+	run("", 1, "design", "get")
+	run("", 0, "provider", "storage", "connect", "file", "--path", storageDir)
+	if got := run("", 0, "task", "context", "1"); !strings.Contains(got, "API details") {
 		t.Fatal(got)
 	}
 }

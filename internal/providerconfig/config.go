@@ -7,8 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mpcm/internal/core"
-	"mpcm/internal/designrefs"
-	"mpcm/internal/designstore"
+	"mpcm/internal/filestorage"
 	"mpcm/internal/gitcoordination"
 	"mpcm/internal/onestask"
 	"mpcm/internal/yamltask"
@@ -27,6 +26,7 @@ type Selection struct {
 type Config struct {
 	Task         Selection `yaml:"task,omitempty"`
 	Coordination Selection `yaml:"coordination,omitempty"`
+	Storage      Selection `yaml:"storage,omitempty"`
 }
 
 func Path() string {
@@ -50,7 +50,7 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 func save(kind, name string, settings map[string]string) error {
-	if kind != "task" && kind != "coordination" {
+	if kind != "task" && kind != "coordination" && kind != "storage" {
 		return errors.New("invalid provider type")
 	}
 	if name == "" || settings == nil {
@@ -73,8 +73,10 @@ func save(kind, name string, settings map[string]string) error {
 	v := Selection{Name: name, Settings: settings}
 	if kind == "task" {
 		cfg.Task = v
-	} else {
+	} else if kind == "coordination" {
 		cfg.Coordination = v
+	} else {
+		cfg.Storage = v
 	}
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
@@ -97,20 +99,23 @@ func save(kind, name string, settings map[string]string) error {
 
 // Resolve assembles the common interfaces for configured implementations.
 func (c Config) Resolve(s core.Service) (core.Service, error) {
-	if s.Designs == nil {
-		s.Designs = designstore.Store{Path: filepath.Join(filepath.Dir(Path()), "design.yaml")}
+	if c.Storage.Name != "" {
+		if c.Storage.Name != "file" {
+			return s, fmt.Errorf("unknown storage provider %q", c.Storage.Name)
+		}
+		s.Storage = filestorage.Provider{Dir: settingPath(c.Storage)}
+	} else if s.Storage == nil {
+		s.Storage = filestorage.Provider{Dir: filepath.Dir(Path())}
 	}
 	if c.Task.Name != "" {
 		switch c.Task.Name {
 		case "yaml":
 			s.Tasks = yamltask.Provider{Path: settingPath(c.Task)}
 			s.TaskNamespace = "yaml:" + settingPath(c.Task)
-			s.References = designrefs.Store{Path: filepath.Join(filepath.Dir(Path()), "designrefs.yaml")}
 		case "ones":
 			settings := c.Task.Settings
 			s.Tasks = onestask.Provider{Client: onestask.HTTPClient{URL: settings["url"], TokenFile: settings["token_file"]}, ProjectID: settings["project"], IssueTypeID: settings["issue_type"]}
 			s.TaskNamespace = "ones:" + settings["url"] + ":" + settings["project"]
-			s.References = designrefs.Store{Path: filepath.Join(filepath.Dir(Path()), "designrefs.yaml")}
 
 		default:
 			return s, fmt.Errorf("unknown task provider %q", c.Task.Name)
@@ -142,6 +147,7 @@ type providerCommands struct {
 var commands = map[string]map[string]providerCommands{
 	"task":         {"yaml": {yamltask.Connect, yamltask.Command}, "ones": {onestask.Connect, onestask.Command}},
 	"coordination": {"git": {gitcoordination.Connect, gitcoordination.Command}},
+	"storage":      {"file": {filestorage.Connect, filestorage.Command}},
 }
 
 // Connect delegates setup to the requested provider and persists its result.
@@ -169,6 +175,11 @@ func Command(ctx context.Context, kind string, args []string, in io.Reader, out 
 		selection = cfg.Task
 	case "coordination":
 		selection = cfg.Coordination
+	case "storage":
+		selection = cfg.Storage
+		if selection.Name == "" {
+			selection = Selection{Name: "file", Settings: map[string]string{"path": filepath.Dir(Path())}}
+		}
 	default:
 		return fmt.Errorf("unknown provider type %q", kind)
 	}
