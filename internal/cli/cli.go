@@ -26,7 +26,7 @@ func Execute(args []string, out, errOut io.Writer) int {
 	return ExecuteWithService(args, os.Stdin, out, errOut, core.Service{})
 }
 func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s core.Service) int {
-	root := &cobra.Command{Use: "mpcm", Short: "Design and task workflow", SilenceErrors: true, SilenceUsage: true}
+	root := &cobra.Command{Use: "mpcm", Short: "Design and task workflow", Long: "Manage iterations, designs and tasks using configurable task, coordination and storage providers. Configure providers with mpcm provider before starting work. Use --iteration to select a scope and mpcm completion to enable shell completion.", SilenceErrors: true, SilenceUsage: true}
 	root.SetArgs(args)
 	root.SetIn(in)
 	root.SetOut(out)
@@ -75,14 +75,17 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	root.AddCommand(providers)
 	for _, kind := range []string{"task", "coordination", "storage"} {
 		kind := kind
-		group := &cobra.Command{Use: kind + " [command]", DisableFlagParsing: true, Annotations: map[string]string{"provider-connect": "true"}, RunE: func(c *cobra.Command, args []string) error {
+		group := &cobra.Command{Use: kind + " [command]", Short: "Connect and inspect the " + kind + " provider", ValidArgsFunction: providerCompletion(kind), DisableFlagParsing: true, Annotations: map[string]string{"provider-connect": "true"}, RunE: func(c *cobra.Command, args []string) error {
 			if len(args) > 0 && args[0] == "connect" {
 				if len(args) < 2 {
 					return fmt.Errorf("usage: mpcm provider %s connect NAME [provider options]", kind)
 				}
 				if args[1] == "--help" || args[1] == "-h" {
-					_, err := fmt.Fprintf(out, "Usage: mpcm provider %s connect NAME [provider options]\n", kind)
+					_, err := fmt.Fprintf(out, "Usage: mpcm provider %s connect NAME [provider options]\nAvailable providers: %s\nRun mpcm provider %s connect NAME --help for options.\n", kind, strings.Join(providerNames(kind), ", "), kind)
 					return err
+				}
+				if len(args) == 3 && (args[2] == "--help" || args[2] == "-h") && providerConnectHelp(out, kind, args[1]) {
+					return nil
 				}
 				if err := providerconfig.Connect(c.Context(), kind, args[1], args[2:], in, out); err != nil {
 					if errors.Is(err, flag.ErrHelp) {
@@ -92,6 +95,21 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 				}
 				_, err := fmt.Fprintf(out, "%s provider connected: %s\n", kind, args[1])
 				return err
+			}
+			if len(args) == 0 || (len(args) == 1 && (args[0] == "--help" || args[0] == "-h")) {
+				fmt.Fprintf(out, "Usage: mpcm provider %s connect NAME [provider options]\nAvailable providers: %s\nProvider commands depend on the selected provider. Use connect NAME --help for options.\n", kind, strings.Join(providerNames(kind), ", "))
+				if kind == "task" {
+					fmt.Fprintln(out, "Commands: info; ONES also provides status list, status mappings, project search --name NAME and issue-type list [--project ID].")
+				} else {
+					fmt.Fprintln(out, "Commands: info")
+				}
+				if err := providerconfig.Command(c.Context(), kind, []string{"--help"}, in, out); err != nil {
+					return nil
+				}
+				return nil
+			}
+			if providerHelp(out, kind, args) {
+				return nil
 			}
 			return providerconfig.Command(c.Context(), kind, args, in, out)
 		}}
@@ -152,7 +170,16 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		return string(b), e
 	}
 	printTask := func(t core.Task) error {
-		_, e := fmt.Fprintf(out, "id: %s\ntitle: %s\nstatus: %s\nversion: %s\ndesign-refs: %s\ndescription:\n%s\n", t.ID, t.Title, t.Status, t.Version, strings.Join(t.DesignRefs, ", "), t.Description)
+		_, e := fmt.Fprintf(out, "id: %s\ntitle: %s\nstatus: %s\n", t.ID, t.Title, t.Status)
+		if e != nil {
+			return e
+		}
+		if t.ProviderStatus != "" {
+			if _, e = fmt.Fprintf(out, "provider-status: %s\n", t.ProviderStatus); e != nil {
+				return e
+			}
+		}
+		_, e = fmt.Fprintf(out, "version: %s\ndesign-refs: %s\ndescription:\n%s\n", t.Version, strings.Join(t.DesignRefs, ", "), t.Description)
 		return e
 	}
 	root.AddCommand(&cobra.Command{Use: "version", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { _, e := fmt.Fprintln(out, Version); return e }})
@@ -175,6 +202,39 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	}}
 	createIteration.Flags().StringVar(&iterationName, "name", "", "iteration name")
 	iteration.AddCommand(createIteration)
+	var providerIteration string
+	bind := &cobra.Command{Use: "bind ID", Short: "Bind an iteration to the selected task provider", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		store, ok := iterationRoot.(core.IterationBindingStore)
+		if !ok || s.TaskNamespace == "" {
+			return core.NotApplied(core.ErrNotConfigured)
+		}
+		if strings.TrimSpace(providerIteration) == "" {
+			return core.NotApplied(fmt.Errorf("--provider-iteration is required"))
+		}
+		if err := store.BindProviderIteration(c.Context(), a[0], s.TaskNamespace, core.ProviderIteration{ID: providerIteration}); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(out, "provider iteration bound")
+		return core.NotApplied(err)
+	}}
+	bind.Flags().StringVar(&providerIteration, "provider-iteration", "", "remote task provider iteration ID (required)")
+	guardWrite(bind, true)
+	iteration.AddCommand(bind)
+	iteration.AddCommand(&cobra.Command{Use: "binding ID", Short: "Show the selected task provider iteration binding", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		store, ok := iterationRoot.(core.IterationBindingStore)
+		if !ok || s.TaskNamespace == "" {
+			return core.ErrNotConfigured
+		}
+		binding, found, err := store.GetProviderIteration(c.Context(), a[0], s.TaskNamespace)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("no provider iteration binding for %q", a[0])
+		}
+		return json.NewEncoder(out).Encode(binding)
+	}})
+
 	iteration.AddCommand(&cobra.Command{Use: "current ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
 		scoped, ok := s.Storage.(core.IterationStorage)
 		if !ok {
@@ -404,7 +464,26 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 				return core.NotApplied(e)
 			}
 		}
-		v, e := s.Create(c.Context(), core.Task{Title: title, Description: d})
+		var v core.Task
+		if strings.TrimSpace(title) == "" {
+			return core.NotApplied(fmt.Errorf("--title is required"))
+		}
+		if provider, ok := s.Tasks.(core.IterationTaskProvider); ok {
+			store, ok := iterationRoot.(core.IterationBindingStore)
+			if !ok {
+				return core.NotApplied(core.ErrNotConfigured)
+			}
+			binding, found, err := store.GetProviderIteration(c.Context(), iterationID, s.TaskNamespace)
+			if err != nil {
+				return core.NotApplied(err)
+			}
+			if !found {
+				return core.NotApplied(fmt.Errorf("no task provider iteration binding for %q; use mpcm iteration bind %s --provider-iteration ID", iterationID, iterationID))
+			}
+			v, e = provider.CreateInIteration(c.Context(), core.Task{Title: title, Description: d}, binding)
+		} else {
+			v, e = s.Create(c.Context(), core.Task{Title: title, Description: d})
+		}
 		if e != nil {
 			return e
 		}
@@ -452,8 +531,8 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	tr.Flags().Uint64Var(&fence, "fence", 0, "lease fencing token")
 	tr.Flags().StringVar(&actor, "actor", "", "actor identity")
 	tr.Flags().StringVar(&expected, "version", "", "expected version")
-	tr.Flags().StringVar(&from, "from", "", "expected status")
-	tr.Flags().StringVar(&to, "to", "", "new status")
+	tr.Flags().StringVar(&from, "from", "", "expected unified status: todo, doing, or done")
+	tr.Flags().StringVar(&to, "to", "", "target unified status: todo, doing, or done")
 	guardWrite(tr, false)
 	task.AddCommand(tr)
 	lease := &cobra.Command{Use: "lease", Short: "Manage task leases"}
@@ -588,6 +667,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	finish.Flags().BoolVar(&checked, "confirm-reconciled", false, "confirm old writes have ended and task state is reconciled")
 	lease.AddCommand(finish)
 
+	applyCommandHelp(root)
 	if e := root.Execute(); e != nil {
 		fmt.Fprintln(errOut, "mpcm:", e)
 		return 1

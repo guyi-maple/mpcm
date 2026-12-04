@@ -3,6 +3,7 @@ package providerconfig
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -115,7 +116,18 @@ func (c Config) Resolve(s core.Service) (core.Service, error) {
 			s.TaskNamespace = "yaml:" + settingPath(c.Task)
 		case "ones":
 			settings := c.Task.Settings
-			s.Tasks = onestask.Provider{Client: onestask.HTTPClient{URL: settings["url"], TokenFile: settings["token_file"]}, ProjectID: settings["project"], IssueTypeID: settings["issue_type"]}
+			var mapping map[string]string
+			if raw := settings["status_map"]; raw != "" {
+				if err := json.Unmarshal([]byte(raw), &mapping); err != nil {
+					return s, fmt.Errorf("invalid ONES status mapping: %w", err)
+				}
+				for id, status := range mapping {
+					if id == "" || !core.ValidTaskStatus(status) {
+						return s, fmt.Errorf("invalid ONES status mapping for %q", id)
+					}
+				}
+			}
+			s.Tasks = onestask.Provider{Client: onestask.HTTPClient{URL: settings["url"], TokenFile: settings["token_file"]}, ProjectID: settings["project"], IssueTypeID: settings["issue_type"], StatusMap: mapping}
 			s.TaskNamespace = "ones:" + settings["url"] + ":" + settings["project"]
 
 		default:

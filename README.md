@@ -25,7 +25,7 @@ YAML 任务文件首次创建任务时生成，整体重写时不保留手工注
 
 命令通过参数和普通文本文件接收输入，`-` 表示标准输入；结果写入标准输出，错误写入标准错误并返回非零状态。查看 `mpcm --help` 和子命令帮助获取参数。构建及测试：`go build ./cmd/mpcm`，`go test ./...`。具体契约见[技术方案](doc/architecture.md)。
 
-ONES Task Provider 可以通过 `mpcm provider task connect ones --project PROJECT_ID --issue-type TYPE_ID --token-file /absolute/path/to/token` 配置；`--url` 默认为 ONES MCP 地址。Token 文件须仅当前用户可访问，项目配置只保存文件路径。连接时会只读检查项目工作项类型和字段。状态使用 ONES 状态 ID，版本使用 `serverUpdateStamp`。
+ONES Task Provider 可以通过 `mpcm provider task connect ones --project PROJECT_ID --issue-type TYPE_ID --token-file /absolute/path/to/token` 配置；`--url` 默认为 ONES MCP 地址。Token 文件须仅当前用户可访问，项目配置只保存文件路径。连接时会只读检查项目工作项类型和字段。状态通过统一协议映射，版本使用 `serverUpdateStamp`。
 
 连接 ONES Task Provider 后，可使用 provider 专属只读命令：
 
@@ -37,7 +37,7 @@ mpcm provider task issue-type list
 
 工作项类型列表默认使用已连接项目，并自动读取所有分页。可在每个命令后添加 `--help` 查看参数。
 
-归档迭代时，CLI 会拒绝存在在途写入的归档，重新检查所有任务均已完成，然后保存包含功能清单、设计说明和章节正文的快照。Task Provider 确认归档后，CLI 删除该迭代的活动设计和章节关联文件。ONES 以「已关闭」为完成状态，保留原工作项。
+归档迭代时，CLI 会拒绝存在在途写入的归档，重新检查所有任务均已完成，然后保存包含功能清单、设计说明和章节正文的快照。Task Provider 确认归档后，CLI 删除该迭代的活动设计和章节关联文件。ONES 中映射为 `done` 的任务视为完成，归档时保留原工作项。
 
 ```sh
 mpcm iteration archive check sprint-1
@@ -47,3 +47,30 @@ mpcm iteration archive show sprint-1
 ```
 
 如果中断后锁仍被占用，用 `mpcm iteration archive lock sprint-1` 查看会话。待锁到期并确认原进程已停止、在途请求和数据均已核对后，使用 `mpcm iteration archive recover sprint-1 --session SESSION --actor USER --reason REASON --confirm-reconciled` 恢复锁，再运行同一个归档命令。已保存的归档阶段会继续冻结写入，重试时从该阶段继续。
+
+Shell 补全由 Cobra 提供，运行 `mpcm completion --help` 查看 Bash、Zsh、Fish 和 PowerShell 的安装方式。Provider 的连接名称和选项也支持补全；例如输入 `mpcm provider task connect ` 后按 Tab。使用 `mpcm provider task --help` 查看连接入口和 Provider 专属命令，使用 `mpcm provider task connect ones --help` 查看连接选项。
+
+对于 ONES 等支持远端迭代的任务 Provider，先创建本地迭代，再绑定该 Provider 中已有的迭代 ID：
+
+```sh
+mpcm iteration create sprint-1 --name '迭代一'
+mpcm iteration bind sprint-1 --provider-iteration ONES_SPRINT_ID
+mpcm iteration binding sprint-1
+mpcm iteration current sprint-1
+mpcm task create --title '实现功能'
+```
+
+映射按任务 Provider 命名空间隔离，保存在 Storage Provider 中；不同协作者应共享同一存储。绑定只记录标识，不创建或验证远端迭代；同一命名空间内映射不可修改，远端迭代不能绑定多个本地迭代。ONES 创建任务要求先绑定，并将远端 ID 作为所属迭代字段传入；YAML Provider 仍使用本地迭代归属，不要求绑定。此关联为将来按远端迭代同步任务预留，当前尚未实现同步。
+
+## 统一任务状态
+
+CLI 与所有 Task Provider 使用 `todo`（待处理）、`doing`（进行中）和 `done`（完成）；`task transition --from/--to` 使用这些值。`done` 不可继续修改。YAML 原有状态和数据无需迁移，仍只允许 `todo → doing → done`。Provider 必须返回这些状态，并依据相同映射判断完成。
+
+ONES 读取时将 `to_do`、`in_progress`、`done` 类别分别映射为统一状态；配置的状态 ID 映射优先。使用 `mpcm provider task status list` 查看项目状态 ID，并通过连接命令重复传入 `--status-map ID=todo|doing|done` 指定映射（每次重连均须传入全部自定义映射）；`mpcm provider task status mappings` 可查看已配置的映射。例如：
+
+```sh
+mpcm provider task connect ones --project PROJECT_ID --issue-type TYPE_ID --token-file /absolute/path/to/token \
+  --status-map PLANNING_ID=todo --status-map DESIGN_ID=doing --status-map CLOSED_ID=done
+```
+
+ONES 流转时所有当前可执行工作流的目标状态都必须有显式映射；映射到目标统一状态的工作流必须恰好有一个，缺失或歧义时不会选择工作流。多种 ONES 状态可映射到同一统一状态，但 CLI 不能表达同一统一状态内部的流转。历史配置仍可读取 ONES 的已知类别；原来使用 ONES 状态 ID 作为 `--from/--to` 的调用需要改用统一状态。映射未知类别时会报错而非猜测。

@@ -61,7 +61,7 @@ func TestHTTPClientSessionAndToolMapping(t *testing.T) {
 		handler.ServeHTTP(rec, r)
 		return rec.Result(), nil
 	})}
-	p := Provider{Client: HTTPClient{URL: "https://example.invalid/mcp", TokenFile: tokenPath, HTTP: client}}
+	p := Provider{Client: HTTPClient{URL: "https://example.invalid/mcp", TokenFile: tokenPath, HTTP: client}, StatusMap: map[string]string{"todo": "todo"}}
 	task, err := p.Get(context.Background(), "x")
 	if err != nil {
 		t.Fatal(err)

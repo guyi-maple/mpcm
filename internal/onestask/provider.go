@@ -19,6 +19,7 @@ type Client interface {
 type Provider struct {
 	Client                 Client
 	ProjectID, IssueTypeID string
+	StatusMap              map[string]string
 }
 
 var _ core.TaskProvider = Provider{}
@@ -28,8 +29,9 @@ type detail struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
 	Status      struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Category string `json:"category"`
 	} `json:"status"`
 	ServerUpdateStamp json.Number `json:"serverUpdateStamp"`
 }
@@ -59,7 +61,30 @@ func (p Provider) Get(ctx context.Context, id string) (core.Task, error) {
 	if r.Data.ID != id || r.Data.ServerUpdateStamp == "" {
 		return core.Task{}, errors.New("ONES returned incomplete task or version")
 	}
-	return core.Task{ID: r.Data.ID, Title: r.Data.Title, Description: r.Data.Description, Status: r.Data.Status.ID, Version: r.Data.ServerUpdateStamp.String()}, nil
+	status, err := p.mapStatus(r.Data.Status.ID, r.Data.Status.Category)
+	if err != nil {
+		return core.Task{}, err
+	}
+	return core.Task{ID: r.Data.ID, Title: r.Data.Title, Description: r.Data.Description, Status: status, ProviderStatus: r.Data.Status.ID, Version: r.Data.ServerUpdateStamp.String()}, nil
+}
+
+// 显式映射优先；ONES 自带的状态分类可作为读取状态的默认映射。
+func (p Provider) mapStatus(id, category string) (string, error) {
+	if status, ok := p.StatusMap[id]; ok {
+		if core.ValidTaskStatus(status) {
+			return status, nil
+		}
+		return "", fmt.Errorf("invalid mapping for ONES status %q", id)
+	}
+	switch category {
+	case "to_do":
+		return core.StatusTodo, nil
+	case "in_progress":
+		return core.StatusDoing, nil
+	case "done":
+		return core.StatusDone, nil
+	}
+	return "", fmt.Errorf("unmapped ONES status %q (category %q); reconnect with --status-map %s=todo|doing|done", id, category, id)
 }
 func (p Provider) List(ctx context.Context) ([]core.Task, error) {
 	if p.Client == nil || p.ProjectID == "" {
@@ -119,6 +144,13 @@ func (p Provider) List(ctx context.Context) ([]core.Task, error) {
 	}
 }
 func (p Provider) Create(ctx context.Context, t core.Task) (core.Task, error) {
+	return core.Task{}, core.NotApplied(errors.New("ONES task creation requires a provider iteration"))
+}
+
+func (p Provider) CreateInIteration(ctx context.Context, t core.Task, iteration core.ProviderIteration) (core.Task, error) {
+	if strings.TrimSpace(iteration.ID) == "" {
+		return core.Task{}, core.NotApplied(errors.New("ONES iteration ID required"))
+	}
 	if p.Client == nil || p.ProjectID == "" || p.IssueTypeID == "" || t.Title == "" {
 		return core.Task{}, errors.New("ONES client, project, issue type and title required")
 	}
@@ -126,9 +158,11 @@ func (p Provider) Create(ctx context.Context, t core.Task) (core.Task, error) {
 		return core.Task{}, errors.New("task ID, status and version are assigned by ONES")
 	}
 	args := map[string]any{"projectID": p.ProjectID, "issueTypeID": p.IssueTypeID, "title": t.Title}
+	fields := []map[string]any{{"fieldID": "field011", "value": iteration.ID}}
 	if t.Description != "" {
-		args["fieldValues"] = []map[string]any{{"fieldID": "field002", "value": t.Description}}
+		fields = append(fields, map[string]any{"fieldID": "field002", "value": t.Description})
 	}
+	args["fieldValues"] = fields
 	var r struct {
 		Result  string `json:"result"`
 		Message string `json:"message"`
@@ -145,12 +179,19 @@ func (p Provider) Create(ctx context.Context, t core.Task) (core.Task, error) {
 	if r.Data.ID == "" {
 		return core.Task{}, errors.New("ONES create result missing issue ID; result requires reconciliation")
 	}
-	return p.Get(ctx, r.Data.ID)
+	created, err := p.Get(ctx, r.Data.ID)
+	if err != nil {
+		return core.Task{}, fmt.Errorf("ONES task %q created, but reading its status failed; reconcile before retrying: %w", r.Data.ID, err)
+	}
+	return created, nil
 }
 func (p Provider) UpdateStatus(ctx context.Context, tr core.Transition) (core.Task, error) {
 	current, err := p.Get(ctx, tr.TaskID)
 	if err != nil {
 		return core.Task{}, err
+	}
+	if !core.ValidTaskStatus(tr.From) || !core.ValidTaskStatus(tr.To) || tr.From == tr.To {
+		return core.Task{}, core.NotApplied(errors.New("invalid unified status transition"))
 	}
 	if current.Version != tr.ExpectedVersion || current.Status != tr.From {
 		return core.Task{}, core.NotApplied(errors.New("version or status conflict"))
@@ -172,19 +213,27 @@ func (p Provider) UpdateStatus(ctx context.Context, tr core.Transition) (core.Ta
 	}
 	matches := []string{}
 	for _, w := range workflows.Data {
-		if w.Start == tr.From && w.End == tr.To {
+		if w.Start != current.ProviderStatus {
+			continue
+		}
+		target, ok := p.StatusMap[w.End]
+		if !ok || !core.ValidTaskStatus(target) {
+			return core.Task{}, core.NotApplied(fmt.Errorf("unmapped ONES workflow target %q; reconnect with --status-map %s=todo|doing|done", w.End, w.End))
+		}
+		if target == tr.To {
 			matches = append(matches, w.ID)
 		}
 	}
 	if len(matches) != 1 {
-		return core.Task{}, fmt.Errorf("expected one matching workflow; found %s", strconv.Itoa(len(matches)))
+		return core.Task{}, core.NotApplied(fmt.Errorf("expected one matching workflow for unified status %q; found %s", tr.To, strconv.Itoa(len(matches))))
 	}
+	originalStatus := current.ProviderStatus
 	// Re-read after workflow discovery to narrow the check-to-write interval.
 	current, err = p.Get(ctx, tr.TaskID)
 	if err != nil {
 		return core.Task{}, err
 	}
-	if current.Version != tr.ExpectedVersion || current.Status != tr.From {
+	if current.Version != tr.ExpectedVersion || current.Status != tr.From || current.ProviderStatus != originalStatus {
 		return core.Task{}, core.NotApplied(errors.New("version or status conflict"))
 	}
 	var result struct {
@@ -211,18 +260,9 @@ func (p Provider) ArchiveTasks(ctx context.Context, iteration string, ids []stri
 var _ core.TaskArchiveProvider = Provider{}
 
 func (p Provider) IsTaskComplete(ctx context.Context, id string) (bool, error) {
-	if p.Client == nil {
-		return false, errors.New("ONES MCP client not configured")
-	}
-	var r detailResult
-	if err := p.Client.Call(ctx, "get_issue_details", map[string]any{"issueID": id}, &r); err != nil {
+	task, err := p.Get(ctx, id)
+	if err != nil {
 		return false, err
 	}
-	if err := check(r.Result, r.Message); err != nil {
-		return false, err
-	}
-	if r.Data.ID != id || r.Data.Status.Name == "" {
-		return false, errors.New("ONES returned incomplete task status")
-	}
-	return r.Data.Status.Name == "已关闭", nil
+	return task.Status == core.StatusDone, nil
 }

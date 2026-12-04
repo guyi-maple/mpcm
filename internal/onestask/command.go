@@ -17,7 +17,7 @@ func Command(ctx context.Context, args []string, settings map[string]string, in 
 }
 func command(ctx context.Context, args []string, settings map[string]string, out io.Writer, client Client) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		_, err := fmt.Fprintln(out, "ONES task provider commands:\n  info             Show configured project and work item type\n  project search   Search projects by name\n  issue-type list  List project work item types\n  --help           Show this help")
+		_, err := fmt.Fprintln(out, "ONES task provider commands:\n  info             Show configured project and work item type\n  project search   Search projects by name\n  issue-type list  List project work item types\n  status list      List ONES project status IDs\n  status mappings  Show configured status mappings\n  --help           Show this help")
 		return err
 	}
 	switch args[0] {
@@ -30,6 +30,37 @@ func command(ctx context.Context, args []string, settings map[string]string, out
 			return errors.New("info takes no arguments")
 		}
 		return json.NewEncoder(out).Encode(map[string]string{"url": settings["url"], "project": settings["project"], "issue_type": settings["issue_type"]})
+	case "status":
+		if len(args) == 1 || (len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
+			_, err := fmt.Fprintln(out, "Usage: mpcm provider task status list|mappings\n  list      List ONES project status IDs and names as JSON\n  mappings  Show configured ID-to-unified-status mappings as JSON")
+			return err
+		}
+		if len(args) != 2 {
+			return errors.New("status accepts list or mappings")
+		}
+		switch args[1] {
+		case "list":
+			var result json.RawMessage
+			if err := client.Call(ctx, "get_issue_status", map[string]any{"projectID": settings["project"]}, &result); err != nil {
+				return err
+			}
+			if err := payloadError(result); err != nil {
+				return err
+			}
+			return writeJSON(out, result)
+		case "mappings":
+			raw := settings["status_map"]
+			if raw == "" {
+				raw = "{}"
+			}
+			var mapping map[string]string
+			if err := json.Unmarshal([]byte(raw), &mapping); err != nil {
+				return err
+			}
+			return json.NewEncoder(out).Encode(mapping)
+		default:
+			return fmt.Errorf("unknown status command %q", args[1])
+		}
 	case "project":
 		if len(args) == 1 || args[1] == "--help" || args[1] == "-h" {
 			_, err := fmt.Fprintln(out, "Usage: mpcm provider task project search --name NAME")

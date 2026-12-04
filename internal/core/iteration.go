@@ -247,3 +247,19 @@ func IterationLockKey(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	return "mpcm:iteration-archive:" + hex.EncodeToString(sum[:])
 }
+
+// ProviderIteration 是任务后端中的迭代标识，与本地迭代生命周期无关。
+type ProviderIteration struct {
+	ID string `json:"id"`
+}
+
+// IterationTaskProvider 在创建时接收后端迭代，便于日后按该迭代同步任务。
+type IterationTaskProvider interface {
+	CreateInIteration(context.Context, Task, ProviderIteration) (Task, error)
+}
+
+// IterationBindingStore 将本地迭代映射到特定任务后端命名空间。
+type IterationBindingStore interface {
+	BindProviderIteration(context.Context, string, string, ProviderIteration) error
+	GetProviderIteration(context.Context, string, string) (ProviderIteration, bool, error)
+}

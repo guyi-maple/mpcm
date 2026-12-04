@@ -2,20 +2,40 @@ package onestask
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"mpcm/internal/core"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // Connect verifies read-only project metadata before returning settings.
+type statusMappings map[string]string
+
+func (m statusMappings) String() string { return "ID=todo|doing|done" }
+func (m statusMappings) Set(value string) error {
+	id, status, ok := strings.Cut(value, "=")
+	if !ok || strings.TrimSpace(id) == "" || !core.ValidTaskStatus(status) {
+		return errors.New("--status-map requires ID=todo|doing|done")
+	}
+	if old, exists := m[id]; exists && old != status {
+		return errors.New("conflicting status mapping")
+	}
+	m[id] = status
+	return nil
+}
+
 func Connect(ctx context.Context, args []string, in io.Reader, out io.Writer) (map[string]string, error) {
 	fs := flag.NewFlagSet("ones", flag.ContinueOnError)
 	fs.SetOutput(out)
+	mapping := statusMappings{}
+	fs.Var(mapping, "status-map", "map ONES status ID to todo, doing or done; repeatable")
 	endpoint := fs.String("url", "https://mcp.ones.cn/mcp", "ONES MCP URL")
 	project := fs.String("project", "", "ONES project ID")
 	issueType := fs.String("issue-type", "", "ONES issue type ID")
@@ -93,5 +113,9 @@ func Connect(ctx context.Context, args []string, in io.Reader, out io.Writer) (m
 	if err = check(fields.Result, fields.Message); err != nil {
 		return nil, err
 	}
-	return map[string]string{"url": *endpoint, "project": *project, "issue_type": *issueType, "token_file": tokenPath}, nil
+	encoded, err := json.Marshal(mapping)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"url": *endpoint, "project": *project, "issue_type": *issueType, "token_file": tokenPath, "status_map": string(encoded)}, nil
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"mpcm/internal/core"
@@ -85,8 +86,15 @@ func TestLeaseRecoveryWorkflow(t *testing.T) {
 	fence := fmt.Sprint(lease.Fence)
 	run(1, "task", "transition", "1", "--actor", "agent", "--version", "1", "--from", "todo", "--to", "doing", "--credential", "wrong", "--fence", fence)
 	run(0, "task", "lease", "renew", "1", "--owner", "agent", "--credential", lease.Credential, "--fence", fence)
-	// A backend error leaves the task in recovery, even if its outcome is unknown.
+	// 已知未执行的版本冲突不需要恢复；模拟一次结果未知的后端写入。
 	run(1, "task", "transition", "1", "--actor", "agent", "--version", "wrong", "--from", "todo", "--to", "doing", "--credential", lease.Credential, "--fence", fence)
+	reservation, err := service.Coordination.BeginWrite(context.Background(), "1", lease.Credential, lease.Fence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.Coordination.EndWrite(context.Background(), "1", reservation.OperationID, false); err != nil {
+		t.Fatal(err)
+	}
 	run(1, "task", "lease", "claim", "1", "--owner", "other")
 	var record struct {
 		Session string `json:"session_id"`

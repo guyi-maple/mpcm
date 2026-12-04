@@ -77,6 +77,9 @@ func (p Provider) access(ctx context.Context, write bool, fn func(*document) err
 			return fmt.Errorf("invalid or duplicate task ID %q", t.ID)
 		}
 		seen[t.ID] = true
+		if !core.ValidTaskStatus(t.Status) {
+			return fmt.Errorf("task %q has invalid status %q", t.ID, t.Status)
+		}
 		if _, err := strconv.ParseUint(t.Version, 10, 64); err != nil {
 			return fmt.Errorf("task %q has invalid version", t.ID)
 		}

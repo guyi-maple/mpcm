@@ -12,13 +12,25 @@ var ErrLeaseConflict = errors.New("lease conflict")
 
 var ErrNotConfigured = errors.New("provider not configured")
 
+// TaskStatus 是 CLI 与所有任务 Provider 共用的状态协议。
+type TaskStatus = string
+
+const (
+	StatusTodo  TaskStatus = "todo"
+	StatusDoing TaskStatus = "doing"
+	StatusDone  TaskStatus = "done"
+)
+
+func ValidTaskStatus(s string) bool { return s == StatusTodo || s == StatusDoing || s == StatusDone }
+
 type Task struct {
-	ID          string   `json:"id"`
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	Status      string   `json:"status"`
-	Version     string   `json:"version"`
-	DesignRefs  []string `json:"designRefs"`
+	ID             string     `json:"id"`
+	Title          string     `json:"title"`
+	Description    string     `json:"description"`
+	Status         TaskStatus `json:"status"`
+	ProviderStatus string     `json:"providerStatus,omitempty"`
+	Version        string     `json:"version"`
+	DesignRefs     []string   `json:"designRefs"`
 }
 type Design struct {
 	Overview string            `json:"overview"`
@@ -37,7 +49,7 @@ type Transition struct {
 	To              string `json:"to"`
 }
 
-// TaskProvider 管理任务，版本由后端维护；设计引用由 CLI 独立存储。
+// TaskProvider 管理任务；状态必须映射到 todo、doing、done，版本由后端维护。设计引用由 CLI 独立存储。
 type TaskProvider interface {
 	List(context.Context) ([]Task, error)
 	Get(context.Context, string) (Task, error)
@@ -45,7 +57,7 @@ type TaskProvider interface {
 	UpdateStatus(context.Context, Transition) (Task, error)
 }
 
-// TaskCompletionProvider reports whether a task is in its terminal state.
+// TaskCompletionProvider reports whether a task maps to StatusDone.
 type TaskCompletionProvider interface {
 	IsTaskComplete(context.Context, string) (bool, error)
 }
@@ -251,14 +263,14 @@ func (s Service) write(c context.Context, id, credential string, token uint64, f
 		return Task{}, NotApplied(err)
 	}
 	result, err := fn()
-	_, finishErr := s.Coordination.EndWrite(context.WithoutCancel(c), id, r.OperationID, err == nil)
+	_, finishErr := s.Coordination.EndWrite(context.WithoutCancel(c), id, r.OperationID, err == nil || errors.Is(err, ErrOperationNotApplied))
 	if finishErr != nil {
 		return Task{}, fmt.Errorf("finish write after result %v: %w", err, finishErr)
 	}
 	return result, err
 }
 func (s Service) Transition(c context.Context, t Transition, credential string, token uint64) (Task, error) {
-	if t.TaskID == "" || t.ExpectedVersion == "" || t.Actor == "" || t.From == "" || t.To == "" || t.From == t.To {
+	if t.TaskID == "" || t.ExpectedVersion == "" || t.Actor == "" || !ValidTaskStatus(t.From) || !ValidTaskStatus(t.To) || t.From == t.To {
 		return Task{}, NotApplied(errors.New("invalid transition"))
 	}
 	return s.write(c, t.TaskID, credential, token, func() (Task, error) { return s.Tasks.UpdateStatus(c, t) })
