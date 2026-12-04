@@ -6,12 +6,10 @@
 
 ## 使用发布包
 
-在 [GitHub Releases](https://github.com/guyi-maple/mpcm/releases) 选择对应系统和架构的版本。仓库的 `install.sh` 支持 macOS、Linux 的 amd64 和 arm64：它下载最新发布包及 `SHA256SUMS`，验证校验和后安装到 `~/.local/bin/mpcm`，并安装 Agent skill 到 `~/.agents/skills/mpcm`。运行前可先阅读脚本：
+安装脚本支持 macOS、Linux 的 amd64 和 arm64，需要 `curl` 和 Python 3。脚本从 [GitHub Releases](https://github.com/guyi-maple/mpcm/releases) 列表按发布时间选择最新正式版（不含草稿或预发布），从同一个发布记录下载平台包及 `SHA256SUMS`，验证校验和后安装到 `~/.local/bin/mpcm`，并安装 Agent skill 到 `~/.agents/skills/mpcm`。若最新正式版缺少对应资产则报错，不回退到旧版本。GitHub API 的网络或请求频率限制可能导致查询失败。可先阅读[安装脚本](https://raw.githubusercontent.com/guyi-maple/mpcm/refs/heads/main/install.sh)，然后直接下载并执行：
 
 ```sh
-git clone https://github.com/guyi-maple/mpcm.git
-cd mpcm
-sh ./install.sh
+curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/refs/heads/main/install.sh | sh
 mpcm version
 ```
 
@@ -31,6 +29,12 @@ go build -o mpcm ./cmd/mpcm
 
 ## 卸载
 
-通过仓库的 `sh ./uninstall.sh` 删除其安装的本地命令和 `~/.agents/skills/mpcm`；Windows 使用系统应用卸载入口。卸载脚本不清理项目的任务、设计、Provider 配置或协调仓库，请自行决定如何保留这些数据。
+macOS / Linux 可直接下载并执行卸载脚本，删除其安装的本地命令和 `~/.agents/skills/mpcm`：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/refs/heads/main/uninstall.sh | sh
+```
+
+Windows 使用系统应用卸载入口。卸载脚本不清理项目的任务、设计、Provider 配置或协调仓库，请自行决定如何保留这些数据。
 
 下一步：[本地快速开始](quickstart.md)。

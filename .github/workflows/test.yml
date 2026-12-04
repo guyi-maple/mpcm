@@ -21,6 +21,9 @@ jobs:
       - run: go test ./...
       - run: go vet ./...
       - run: go build ./cmd/mpcm
+      - name: Test release installer
+        if: runner.os != 'Windows'
+        run: python3 tests/test_install.py
 
   windows-installer:
     runs-on: windows-latest

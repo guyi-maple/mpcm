@@ -39,12 +39,10 @@ Provider 将任务后端、协调机制和上下文存储分开。多机协作�
 
 ## 安装与卸载
 
-**macOS / Linux**：从源码仓库运行安装脚本；脚本会下载最新发布包、校验 SHA-256，并安装 CLI 和 Agent skill。
+**macOS / Linux**：直接下载安装脚本；脚本需要 `curl` 和 Python 3，从 GitHub Releases 列表选择最新正式版，校验 SHA-256，并安装 CLI 和 Agent skill。
 
 ```sh
-git clone https://github.com/guyi-maple/mpcm.git
-cd mpcm
-sh ./install.sh
+curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/refs/heads/main/install.sh | sh
 mpcm version
 ```
 
@@ -54,7 +52,13 @@ mpcm version
 go build -o mpcm ./cmd/mpcm
 ```
 
-macOS / Linux 使用 `sh ./uninstall.sh` 卸载脚本安装的 CLI 和 skill；Windows 使用系统应用卸载入口。卸载不会清理项目数据。安装要求和其他方式见[安装文档](doc/getting-started/installation.md)。
+macOS / Linux 可直接下载并执行卸载脚本：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/refs/heads/main/uninstall.sh | sh
+```
+
+Windows 使用系统应用卸载入口。卸载不会清理项目数据。安装要求和其他方式见[安装文档](doc/getting-started/installation.md)。
 
 ## 文档与贡献
 
