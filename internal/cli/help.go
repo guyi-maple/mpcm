@@ -5,7 +5,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"io"
-	"mpcm/internal/providerconfig"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,38 +26,55 @@ func providerNames(kind string) []string {
 func providerCompletion(kind string) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 	return func(_ *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
 		var candidates []string
+
 		if len(args) == 0 {
 			candidates = []string{"connect", "info"}
 			if kind == "task" {
-				cfg, err := providerconfig.Load()
-				if err == nil && cfg.Task.Name == "ones" {
-					candidates = append(candidates, "project", "issue-type", "status")
-				}
+				candidates = append(candidates, "ones")
 			}
 		} else if args[0] == "connect" {
 			if len(args) == 1 {
 				candidates = providerNames(kind)
 			} else if strings.HasPrefix(word, "-") {
 				if args[1] == "ones" {
-					candidates = []string{"--url", "--project", "--issue-type", "--token-file", "--status-map", "--help"}
+					candidates = []string{"--url", "--project", "--project-name", "--issue-type", "--issue-type-name", "--token-file", "--status-map", "--help"}
 				} else {
 					candidates = []string{"--path", "--help"}
 				}
 			} else if len(args) > 2 && (args[len(args)-1] == "--path" || args[len(args)-1] == "--token-file") {
 				return nil, cobra.ShellCompDirectiveDefault
 			}
-		} else if len(args) == 1 && args[0] == "status" {
-			candidates = []string{"list", "mappings"}
-		} else if len(args) == 1 && args[0] == "project" {
-			candidates = []string{"search"}
-		} else if len(args) == 1 && args[0] == "issue-type" {
-			candidates = []string{"list"}
-		} else if strings.HasPrefix(word, "-") {
-			if args[0] == "project" {
-				candidates = []string{"--name", "--help"}
-			} else if args[0] == "issue-type" {
-				candidates = []string{"--project", "--help"}
+		} else if kind == "task" && args[0] == "ones" {
+			sub := args[1:]
+			if len(sub) == 0 {
+				candidates = []string{"info", "project", "issue-type", "status", "iteration"}
+			} else if len(sub) == 1 {
+				switch sub[0] {
+				case "iteration":
+					candidates = []string{"list", "search"}
+				case "status":
+					candidates = []string{"list", "mappings"}
+				case "project":
+					candidates = []string{"search"}
+				case "issue-type":
+					candidates = []string{"list"}
+				}
+			} else if strings.HasPrefix(word, "-") {
+				switch sub[0] {
+				case "iteration":
+					candidates = []string{"--project", "--formt-json", "--help"}
+					if sub[1] == "search" {
+						candidates = append(candidates, "--name")
+					}
+				case "project":
+					candidates = []string{"--name", "--help"}
+				case "issue-type":
+					candidates = []string{"--project", "--help"}
+				}
 			}
+		}
+		if strings.HasPrefix(word, "-") {
+			candidates = append(candidates, "--formt-json")
 		}
 		return candidates, cobra.ShellCompDirectiveNoFileComp
 	}
@@ -67,10 +83,10 @@ func providerCompletion(kind string) func(*cobra.Command, []string, string) ([]s
 // 所有命令都应在父级帮助中可发现，并说明参数的作用。
 func applyCommandHelp(root *cobra.Command) {
 	descriptions := map[string]string{
-		"version": "Show the CLI version", "iteration bind": "Bind a local iteration to a task provider iteration", "iteration binding": "Show the task provider iteration binding", "iteration create": "Create an iteration (requires --name)", "iteration current": "Select the current iteration", "iteration list": "List iterations", "iteration add-task": "Add an existing task to an iteration", "iteration archive run": "Archive a completed iteration", "iteration archive show": "Show the archive snapshot as JSON", "iteration archive lock": "Inspect the archive lock", "iteration archive recover": "Recover an interrupted archive lock after reconciliation", "iteration archive status": "Show archive progress", "iteration archive check": "Check whether all iteration tasks are complete", "design get": "Show the overview and design sections", "task list": "List tasks in the selected iteration", "task get": "Show a task", "task context": "Show a task and its referenced design sections", "task refs": "Replace design references under a lease", "task lease get": "Show the task lease", "task lease claim": "Acquire a lease and output its credential and fence", "task lease renew": "Renew a task lease", "task lease release": "Release a task lease", "task lease finish-recovery": "Finish recovery after reconciling previous writes",
+		"version": "Show the CLI version", "iteration bind": "Bind a local iteration to a task provider iteration", "iteration binding": "Show the task provider iteration binding", "iteration create": "Create an iteration (requires --name)", "iteration current": "Select the current iteration", "iteration list": "List iterations", "iteration add-task": "Add an existing task to an iteration", "iteration archive run": "Archive a completed iteration", "iteration archive show": "Show the archive snapshot", "iteration archive lock": "Inspect the archive lock", "iteration archive recover": "Recover an interrupted archive lock after reconciliation", "iteration archive status": "Show archive progress", "iteration archive check": "Check whether all iteration tasks are complete", "design get": "Show the overview and design sections", "task list": "List tasks in the selected iteration", "task get": "Show a task", "task context": "Show a task and its referenced design sections", "task refs": "Replace design references under a lease", "task lease get": "Show the task lease", "task lease claim": "Acquire a lease and output its credential and fence", "task lease renew": "Renew a task lease", "task lease release": "Release a task lease", "task lease finish-recovery": "Finish recovery after reconciling previous writes",
 	}
 	details := map[string]string{
-		"iteration bind":             "Bind a local iteration to an existing remote task provider iteration. Requires coordination and --provider-iteration ID. Mapping is permanent and unique within the provider namespace; no remote validation is performed. Example: mpcm iteration bind sprint-1 --provider-iteration REMOTE_ID",
+		"iteration bind":             "Bind a local iteration to an existing remote task provider iteration. Requires Git coordination (defaults to the current repository) and --provider-iteration ID. Mapping is permanent and unique within the provider namespace; no remote validation is performed. Example: mpcm iteration bind sprint-1 --provider-iteration REMOTE_ID",
 		"iteration binding":          "Show the remote iteration ID associated with a local iteration for the selected task provider. Example: mpcm iteration binding sprint-1",
 		"iteration":                  "Iterations group tasks, design and archives. Select one with current or --iteration.",
 		"iteration create":           "Create an active iteration. ID must be unique and --name is required. Example: mpcm iteration create sprint-1 --name 'Sprint 1'",
@@ -79,8 +95,8 @@ func applyCommandHelp(root *cobra.Command) {
 		"iteration add-task":         "Associate an existing TASK ID with ITERATION. Requires a task provider and coordination provider. Example: mpcm iteration add-task sprint-1 TASK-1",
 		"iteration archive":          "Archive ID snapshots its design and completed tasks, then archives tasks and removes active iteration design and references. Requires coordination and all tasks complete. Use check before run and status to inspect progress. Example: mpcm iteration archive run sprint-1",
 		"iteration archive run":      "Archive an iteration after checking all tasks are complete. Saves a snapshot, archives tasks, then removes active design and references. Example: mpcm iteration archive run sprint-1",
-		"iteration archive show":     "Print the saved iteration snapshot as JSON. Example: mpcm iteration archive show sprint-1",
-		"iteration archive lock":     "Print the iteration archive lock as JSON. Example: mpcm iteration archive lock sprint-1",
+		"iteration archive show":     "Print the saved iteration snapshot. Example: mpcm iteration archive show sprint-1",
+		"iteration archive lock":     "Print the iteration archive lock. Example: mpcm iteration archive lock sprint-1",
 		"iteration archive status":   "Print the archive phase or not_started. Example: mpcm iteration archive status sprint-1",
 		"iteration archive check":    "Check that every associated task is complete without performing archival. Example: mpcm iteration archive check sprint-1",
 		"iteration archive recover":  "Recover an interrupted archive lock. Requires --session, --actor, --reason and --confirm-reconciled after the old process and writes have stopped and state has been reconciled. Example: mpcm iteration archive recover sprint-1 --session SESSION --actor USER --reason REASON --confirm-reconciled",
@@ -93,12 +109,12 @@ func applyCommandHelp(root *cobra.Command) {
 		"task children":              "List direct children of ID in the selected iteration. Example: mpcm task children TASK-1",
 		"task tree":                  "Show the task hierarchy for the selected iteration. Optionally pass ID to show its descendants. Example: mpcm task tree TASK-1",
 		"task context":               "Print the task, design overview and referenced sections. Example: mpcm task context TASK-1",
-		"task create":                "Create a task in the selected iteration; --parent ID creates a child of an existing task in the same iteration. ONES may enforce its own issue hierarchy rules. ONES requires a provider iteration binding (iteration bind). Requires --title and coordination; --description reads a file or - for stdin. If association fails, the created ID is reported for recovery. Example: mpcm task create --title 'Implement API' --description task.txt",
+		"task create":                "Create a task in the selected iteration; --parent ID creates a child of an existing task in the same iteration. ONES may enforce its own issue hierarchy rules. ONES requires a provider iteration binding (iteration bind). Requires --title and coordination; --description supplies text, while --description-file reads a file or - for stdin. These options are mutually exclusive. If association fails, the created ID is reported for recovery. Example: mpcm task create --title 'Implement API' --description 'API details'",
 		"task refs":                  "Replace all design section references for ID. Requires a selected iteration, --version, --credential and --fence from a lease. Repeat --ref; no --ref clears references. Example: mpcm task refs TASK-1 --version VERSION --credential SECRET --fence 1 --ref api",
 		"task transition":            "Change status under an active lease. Supply --credential, --fence, --version, --actor, --from and --to; use unified status values todo, doing and done; the provider maps them to its own statuses. Example: mpcm task transition TASK-1 --credential SECRET --fence 1 --version VERSION --actor USER --from todo --to doing",
 		"task lease":                 "Acquire, inspect, renew, release or recover task leases. Claim returns a secret credential and fence; retain both for writes.",
-		"task lease get":             "Print the lease record as JSON. Example: mpcm task lease get TASK-1",
-		"task lease claim":           "Acquire a lease for a task in the selected active iteration. Supply --owner; --ttl defaults to 1m. Returns credential, fence and expiry as JSON. Example: mpcm task lease claim TASK-1 --owner USER --ttl 5m",
+		"task lease get":             "Print the lease record. Example: mpcm task lease get TASK-1",
+		"task lease claim":           "Acquire a lease for a task in the selected active iteration. Supply --owner; --ttl defaults to 1m. Returns credential, fence and expiry. Example: mpcm task lease claim TASK-1 --owner USER --ttl 5m",
 		"task lease renew":           "Renew using --owner, --credential and --fence from the current lease; --ttl defaults to 1m. Example: mpcm task lease renew TASK-1 --owner USER --credential SECRET --fence 1 --ttl 5m",
 		"task lease release":         "Release using --owner, --credential and --fence from the current lease. Example: mpcm task lease release TASK-1 --owner USER --credential SECRET --fence 1",
 		"task lease recover":         "Start recovery for an expired session. Supply --session, --actor, --reason and --confirm-stopped after checking the previous agent has stopped. Example: mpcm task lease recover TASK-1 --session SESSION --actor USER --reason REASON --confirm-stopped",
@@ -133,7 +149,7 @@ func applyCommandHelp(root *cobra.Command) {
 				_ = c.RegisterFlagCompletionFunc(f.Name, completeSectionFile)
 				return
 			}
-			if (key == "design put" && f.Name == "overview") || (key == "task create" && f.Name == "description") {
+			if (key == "design put" && f.Name == "overview") || (key == "task create" && f.Name == "description-file") {
 				return
 			}
 			_ = c.RegisterFlagCompletionFunc(f.Name, cobra.NoFileCompletions)
@@ -152,21 +168,41 @@ func providerHelp(out io.Writer, kind string, args []string) bool {
 		return false
 	}
 	key := strings.Join(args[:len(args)-1], " ")
+	named := kind == "task" && strings.HasPrefix(key, "ones ")
+	lookup := key
+	if named {
+		lookup = strings.TrimPrefix(key, "ones ")
+	}
+	if kind == "task" && !named && key != "info" {
+		return false
+	}
 	var help string
-	switch key {
+	switch lookup {
 	case "info":
-		help = "Show the selected provider configuration as JSON. No arguments."
+		help = "Show the selected provider configuration. No arguments."
+	case "iteration":
+		if kind == "task" {
+			help = "List or search ONES project iterations.\n\nCommands:\n  list    List project iterations\n  search  Search project iterations by name\n\nRun either command with --help for options."
+		}
+	case "iteration list":
+		if kind == "task" {
+			help = "List iterations in the connected ONES project as a table.\n\nOptions:\n      --project ID  Override the connected project ID\n      --formt-json  Output JSON instead of a table\n  -h, --help        Show this help\n\nONES returns at most 50 results. Use iteration search --name to narrow the list.\n\nExample:\n  mpcm provider task ones iteration list"
+		}
+	case "iteration search":
+		if kind == "task" {
+			help = "Search iterations in the connected ONES project by name keyword.\n\nOptions:\n      --name NAME   Iteration name keyword (required)\n      --project ID  Override the connected project ID\n      --formt-json  Output JSON instead of a table\n  -h, --help        Show this help\n\nResults contain at most 50 iterations; use --formt-json for JSON.\n\nExample:\n  mpcm provider task ones iteration search --name Sprint"
+		}
 	case "status":
 		if kind == "task" {
 			help = "Commands: list (show ONES project status IDs); mappings (show configured ID mappings)."
 		}
 	case "status list":
 		if kind == "task" {
-			help = "List ONES project status IDs and names as JSON. Requires a connected ONES provider. Example: mpcm provider task status list"
+			help = "List ONES project status IDs and names. Requires a connected ONES provider. Example: mpcm provider task ones status list"
 		}
 	case "status mappings":
 		if kind == "task" {
-			help = "Show configured ONES status ID to unified status mappings as JSON. Example: mpcm provider task status mappings"
+			help = "Show configured ONES status ID to unified status mappings. Example: mpcm provider task ones status mappings"
 		}
 	case "project":
 		if kind == "task" {
@@ -174,7 +210,7 @@ func providerHelp(out io.Writer, kind string, args []string) bool {
 		}
 	case "project search":
 		if kind == "task" {
-			help = "Search ONES projects by name and print JSON. Requires --name NAME. Example: mpcm provider task project search --name MPCM"
+			help = "Search ONES projects by name. Requires --name NAME. Example: mpcm provider task ones project search --name MPCM"
 		}
 	case "issue-type":
 		if kind == "task" {
@@ -182,13 +218,17 @@ func providerHelp(out io.Writer, kind string, args []string) bool {
 		}
 	case "issue-type list":
 		if kind == "task" {
-			help = "List ONES issue types as JSON. --project ID overrides the configured project; defaults to the connected project. Example: mpcm provider task issue-type list --project PROJECT_ID"
+			help = "List ONES issue types. --project ID overrides the configured project; defaults to the connected project. Example: mpcm provider task ones issue-type list --project PROJECT_ID"
 		}
 	}
 	if help == "" {
 		return false
 	}
-	fmt.Fprintf(out, "Usage: mpcm provider %s %s\n\n%s\n", kind, key, help)
+	if strings.Contains(help, "--formt-json") {
+		fmt.Fprintf(out, "Usage: mpcm provider %s %s\n\n%s\n", kind, key, help)
+	} else {
+		fmt.Fprintf(out, "Usage: mpcm provider %s %s\n\n%s\n\nOptions:\n      --formt-json  Output JSON instead of terminal text\n", kind, key, help)
+	}
 	return true
 }
 
@@ -221,24 +261,106 @@ func completeSectionFile(_ *cobra.Command, _ []string, word string) ([]string, c
 }
 
 func providerConnectHelp(out io.Writer, kind, name string) bool {
-	var detail string
+	var help string
 	switch kind + "/" + name {
-	case "task/yaml":
-		detail = "--path FILE: YAML task file. If omitted, prompts for a path. The file is created on first task creation."
 	case "task/ones":
-		detail = "--project ID, --issue-type ID and --token-file FILE are required. The token file must be readable only by its owner. --url URL defaults to https://mcp.ones.cn/mcp and must use HTTPS. Repeat --status-map STATUS_ID=todo|doing|done to map ONES workflow target IDs. Status categories to_do, in_progress and done map automatically when reading; explicit mappings take precedence. A transition requires mappings for all its workflow targets. Connection performs read-only ONES metadata checks."
+		help = `Connect an ONES task provider.
+
+Usage:
+  mpcm provider task connect ones [options]
+
+Options:
+      --project ID          ONES project ID
+      --project-name NAME   Exact ONES project name (alternative to --project)
+      --issue-type ID       ONES work item type ID
+      --issue-type-name NAME Exact type name (alternative to --issue-type)
+      --token-file FILE     Token file, accessible only by its owner (required)
+      --url URL             HTTPS MCP endpoint (default: https://mcp.ones.cn/mcp)
+      --status-map ID=STATE Map a status ID to todo, doing, or done; repeatable
+      --formt-json          Output JSON instead of terminal text
+  -h, --help                Show this help
+
+Selection:
+  Provide exactly one project selector and one issue type selector. Names are
+  matched exactly. Duplicate names list candidates; select an ID to continue.
+  A project search with 50 results may be truncated and requires an ID.
+
+Status mapping:
+  ONES categories to_do, in_progress, and done map to todo, doing, and done
+  when reading tasks. Explicit mappings take precedence. For transitions,
+  map every available workflow target; exactly one must match the target state.
+  Each connection replaces all previous mappings.
+
+Configuration:
+  Checks project metadata without modifying ONES. Saves settings to
+  .mpcm/providers.yaml, or the file specified by MPCM_CONFIG.
+  The token file path is saved as an absolute path; its contents are not saved.
+
+Examples:
+  mpcm provider task connect ones --project-name MPCM --issue-type-name 需求 \
+    --token-file /path/to/token
+  mpcm provider task connect ones --project PROJECT_ID --issue-type TYPE_ID \
+    --token-file /path/to/token
+  mpcm provider task connect ones --project PROJECT_ID --issue-type TYPE_ID \
+    --token-file /path/to/token --status-map STATUS_ID=doing
+`
+	case "task/yaml":
+		help = `Connect a YAML task provider.
+
+Usage:
+  mpcm provider task connect yaml [options]
+
+Options:
+      --path FILE  Task file path; prompts if omitted
+      --formt-json Output JSON; --path is required
+  -h, --help       Show this help
+
+The task file is created when the first task is created. The absolute path is
+saved to .mpcm/providers.yaml, or the file specified by MPCM_CONFIG.
+
+Examples:
+  mpcm provider task connect yaml --path /path/to/tasks.yaml
+`
 	case "coordination/git":
-		detail = "--path REPO: existing shared Git repository. If omitted, prompts for a path. All collaborators must use the same repository."
+		help = `Connect a Git coordination provider.
+
+Usage:
+  mpcm provider coordination connect git [options]
+
+Options:
+      --path REPO  Git worktree or bare repository (default: current repository)
+      --formt-json Output JSON instead of terminal text
+  -h, --help       Show this help
+
+Without --path, the current project repository is used. The absolute Git
+common directory is saved to .mpcm/providers.yaml, or MPCM_CONFIG.
+All collaborators must use the same repository; separate clones do not share
+coordination state.
+
+Examples:
+  mpcm provider coordination connect git
+  mpcm provider coordination connect git --path /path/to/coordination.git
+`
 	case "storage/file":
-		detail = "--path DIR: storage directory. If omitted, prompts for a path. A missing directory can be created when storing data."
+		help = `Connect a file storage provider.
+
+Usage:
+  mpcm provider storage connect file [options]
+
+Options:
+      --path DIR   Storage directory; prompts if omitted
+      --formt-json Output JSON; --path is required
+  -h, --help      Show this help
+
+A missing directory can be created when data is stored. The absolute path is
+saved to .mpcm/providers.yaml, or the file specified by MPCM_CONFIG.
+
+Examples:
+  mpcm provider storage connect file --path /path/to/storage
+`
 	default:
 		return false
 	}
-	fmt.Fprintf(out, "Usage: mpcm provider %s connect %s [options]\n\n%s\n\nValidates the settings and saves the selection to .mpcm/providers.yaml (or MPCM_CONFIG). Paths are stored as absolute paths.\n", kind, name, detail)
-	if name == "ones" {
-		fmt.Fprintln(out, "Example: mpcm provider task connect ones --project PROJECT_ID --issue-type TYPE_ID --token-file /path/to/token")
-	} else {
-		fmt.Fprintf(out, "Example: mpcm provider %s connect %s --path /path/to/%s\n", kind, name, name)
-	}
+	fmt.Fprint(out, help)
 	return true
 }

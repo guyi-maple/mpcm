@@ -37,12 +37,12 @@ func TestWorkflow(t *testing.T) {
 	run("", "iteration", "create", "iter", "--name", "Test")
 	run("", "iteration", "current", "iter")
 	run("overall", "design", "put", "--overview", "-", "--section", "api="+section)
-	run("implement", "--iteration", "iter", "task", "create", "--title", "API", "--description", "-")
+	run("implement", "--iteration", "iter", "task", "create", "--title", "API", "--description-file", "-")
 	var lease struct {
 		Credential string `json:"credential"`
 		Fence      uint64 `json:"fence"`
 	}
-	if err := json.Unmarshal(run("", "task", "lease", "claim", "1", "--owner", "agent"), &lease); err != nil {
+	if err := json.Unmarshal(run("", "task", "lease", "claim", "1", "--owner", "agent", "--formt-json"), &lease); err != nil {
 		t.Fatal(err)
 	}
 	fence := fmt.Sprint(lease.Fence)
@@ -80,7 +80,7 @@ func TestLeaseRecoveryWorkflow(t *testing.T) {
 		Credential string `json:"credential"`
 		Fence      uint64 `json:"fence"`
 	}
-	if err := json.Unmarshal(run(0, "task", "lease", "claim", "1", "--owner", "agent"), &lease); err != nil {
+	if err := json.Unmarshal(run(0, "task", "lease", "claim", "1", "--owner", "agent", "--formt-json"), &lease); err != nil {
 		t.Fatal(err)
 	}
 	fence := fmt.Sprint(lease.Fence)
@@ -100,7 +100,7 @@ func TestLeaseRecoveryWorkflow(t *testing.T) {
 		Session string `json:"session_id"`
 		State   string `json:"state"`
 	}
-	if err := json.Unmarshal(run(0, "task", "lease", "get", "1"), &record); err != nil {
+	if err := json.Unmarshal(run(0, "task", "lease", "get", "1", "--formt-json"), &record); err != nil {
 		t.Fatal(err)
 	}
 	if record.State != "recovery_required" {
@@ -140,7 +140,7 @@ func TestYAMLTaskProviderWithCoordination(t *testing.T) {
 		Credential string `json:"credential"`
 		Fence      uint64 `json:"fence"`
 	}
-	if err := json.Unmarshal(run(0, "task", "lease", "claim", "1", "--owner", "agent"), &lease); err != nil {
+	if err := json.Unmarshal(run(0, "task", "lease", "claim", "1", "--owner", "agent", "--formt-json"), &lease); err != nil {
 		t.Fatal(err)
 	}
 	run(1, "task", "transition", "1", "--actor", "agent", "--version", "1", "--from", "todo", "--to", "doing", "--credential", "wrong", "--fence", fmt.Sprint(lease.Fence))
@@ -271,7 +271,7 @@ func TestConfiguredDesignReferences(t *testing.T) {
 		Credential string `json:"credential"`
 		Fence      uint64 `json:"fence"`
 	}
-	if err := json.Unmarshal([]byte(run("", 0, "task", "lease", "claim", "1", "--owner", "a")), &lease); err != nil {
+	if err := json.Unmarshal([]byte(run("", 0, "task", "lease", "claim", "1", "--owner", "a", "--formt-json")), &lease); err != nil {
 		t.Fatal(err)
 	}
 	run("", 1, "task", "refs", "1", "--version", "1", "--ref", "api", "--credential", "wrong", "--fence", fmt.Sprint(lease.Fence))
@@ -410,7 +410,7 @@ func TestCompletedTaskCannotBeClaimedOrModified(t *testing.T) {
 		Credential string `json:"credential"`
 		Fence      uint64 `json:"fence"`
 	}
-	if err := json.Unmarshal([]byte(run(0, "task", "lease", "claim", "1", "--owner", "a")), &lease); err != nil {
+	if err := json.Unmarshal([]byte(run(0, "task", "lease", "claim", "1", "--owner", "a", "--formt-json")), &lease); err != nil {
 		t.Fatal(err)
 	}
 	f := fmt.Sprint(lease.Fence)

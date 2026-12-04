@@ -2,9 +2,9 @@ package gitcoordination
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
+	"mpcm/internal/output"
 )
 
 // Command handles provider-specific commands for the selected Git provider.
@@ -22,7 +22,7 @@ func Command(ctx context.Context, args []string, settings map[string]string, in 
 		if len(args) != 1 {
 			return fmt.Errorf("info takes no arguments")
 		}
-		return json.NewEncoder(out).Encode(map[string]string{"path": settings["path"]})
+		return output.Write(out, output.JSON(ctx), map[string]string{"path": settings["path"]})
 	default:
 		return fmt.Errorf("unknown Git coordination provider command %q", args[0])
 	}

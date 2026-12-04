@@ -3,11 +3,11 @@ package filestorage
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"mpcm/internal/output"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,7 +62,7 @@ func Command(ctx context.Context, args []string, settings map[string]string, in 
 		if len(args) != 1 {
 			return errors.New("info takes no arguments")
 		}
-		return json.NewEncoder(out).Encode(map[string]string{"path": settings["path"]})
+		return output.Write(out, output.JSON(ctx), map[string]string{"path": settings["path"]})
 	}
 	return fmt.Errorf("unknown file storage command %q", args[0])
 }

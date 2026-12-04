@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"mpcm/internal/core"
+	"mpcm/internal/output"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,4 +84,43 @@ func printTaskTree(out io.Writer, tasks []core.Task, root string) error {
 		return fmt.Errorf("task hierarchy contains a cycle")
 	}
 	return nil
+}
+
+// JSON 以平面任务数组表达树；每项的 parentId 保留完整层级关系。
+func taskTreeJSON(tasks []core.Task, root string) []core.Task {
+	if root == "" {
+		return tasks
+	}
+	children := map[string][]core.Task{}
+	byID := map[string]core.Task{}
+	for _, t := range tasks {
+		children[t.ParentID] = append(children[t.ParentID], t)
+		byID[t.ID] = t
+	}
+	result := []core.Task{}
+	stack := []string{root}
+	seen := map[string]bool{}
+	for len(stack) > 0 {
+		id := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if t, ok := byID[id]; ok {
+			result = append(result, t)
+		}
+		for _, child := range children[id] {
+			stack = append(stack, child.ID)
+		}
+	}
+	return result
+}
+
+func writeMessage(out io.Writer, jsonMode bool, message string) (int, error) {
+	if jsonMode {
+		err := output.Write(out, true, map[string]string{"message": message})
+		return 0, err
+	}
+	return fmt.Fprintln(out, message)
 }

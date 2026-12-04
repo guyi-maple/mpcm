@@ -36,8 +36,8 @@ func TestEveryCommandHelpWithoutProviders(t *testing.T) {
 		{"provider task", "yaml"}, {"provider coordination", "git"}, {"provider storage", "file"},
 		{"provider task connect", "ones"}, {"provider coordination connect", "git"}, {"provider storage connect", "file"},
 		{"provider task connect yaml", "--path"}, {"provider task connect ones", "--token-file"}, {"provider coordination connect git", "--path"}, {"provider storage connect file", "--path"},
-		{"provider task status", "mappings"}, {"provider task status list", "status IDs"}, {"provider task status mappings", "mappings"}, {"provider task info", "JSON"}, {"provider coordination info", "JSON"}, {"provider storage info", "JSON"},
-		{"provider task project", "search"}, {"provider task project search", "--name"}, {"provider task issue-type", "list"}, {"provider task issue-type list", "--project"},
+		{"provider task ones iteration", "search"}, {"provider task ones iteration list", "--formt-json"}, {"provider task ones iteration search", "--name"}, {"provider task ones status", "mappings"}, {"provider task ones status list", "status IDs"}, {"provider task ones status mappings", "mappings"}, {"provider task info", "JSON"}, {"provider coordination info", "JSON"}, {"provider storage info", "JSON"},
+		{"provider task ones project", "search"}, {"provider task ones project search", "--name"}, {"provider task ones issue-type", "list"}, {"provider task ones issue-type list", "--project"},
 		{"iteration", "create"}, {"iteration bind", "--provider-iteration"}, {"iteration binding", "remote"}, {"iteration create", "--name"}, {"iteration current", "configuration"}, {"iteration list", "states"}, {"iteration add-task", "TASK"},
 		{"iteration archive", "archive"}, {"iteration archive run", "snapshot"}, {"iteration archive show", "JSON"}, {"iteration archive lock", "JSON"}, {"iteration archive recover", "--confirm-reconciled"}, {"iteration archive status", "not_started"}, {"iteration archive check", "complete"},
 		{"design", "design"}, {"design get", "overview"}, {"design put", "--section"}, {"task", "lease"}, {"task list", "status"}, {"task get", "ID"}, {"task children", "direct"}, {"task tree", "hierarchy"}, {"task context", "sections"}, {"task create", "--title"}, {"task refs", "--fence"}, {"task transition", "--from"},
@@ -75,6 +75,8 @@ func TestCompletionWithoutSideEffects(t *testing.T) {
 		{[]string{"__complete", "task", "transition", "--"}, "--credential"},
 		{[]string{"__complete", "provider", "task", "connect", ""}, "yaml"},
 		{[]string{"__complete", "provider", "task", "connect", "ones", "--"}, "--token-file"},
+		{[]string{"__complete", "provider", "task", "connect", "ones", "--project-n"}, "--project-name"},
+		{[]string{"__complete", "provider", "task", "connect", "ones", "--issue-type-n"}, "--issue-type-name"},
 		{[]string{"__complete", "provider", "storage", "connect", "file", "--path", ""}, ":0"},
 		{[]string{"__complete", "design", "put", "--section", "api=" + filepath.Join(dir, "over")}, "api=" + file},
 		{[]string{"__complete", "task", "get", ""}, ":4"},
@@ -99,9 +101,13 @@ func TestConfiguredProviderCompletion(t *testing.T) {
 		args   []string
 		want   string
 	}{
-		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", ""}, "project"},
-		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "project", ""}, "search"},
-		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "issue-type", "list", "--"}, "--project"},
+		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", ""}, "project"},
+		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", ""}, "iteration"},
+		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "iteration", ""}, "search"},
+		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "iteration", "search", "--"}, "--name"},
+		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "iteration", "list", "--"}, "--formt-json"},
+		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "project", ""}, "search"},
+		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "issue-type", "list", "--"}, "--project"},
 		{"task:\n  name: yaml\n", []string{"__complete", "task", "transition", "--from", ""}, "todo"},
 	} {
 		if err := os.WriteFile(config, []byte(tc.config), 0600); err != nil {
@@ -116,5 +122,86 @@ func TestConfiguredProviderCompletion(t *testing.T) {
 		if err != nil || string(got) != tc.config {
 			t.Errorf("completion changed configuration: %q %v", got, err)
 		}
+	}
+}
+
+func TestProviderConnectHelpLayout(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "providers.yaml")
+	t.Setenv("MPCM_CONFIG", config)
+	cases := []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"provider", "task", "connect", "ones", "--help"}, []string{"Usage:\n  mpcm provider task connect ones [options]", "Options:\n", "--project ID", "--project-name NAME", "--issue-type ID", "--issue-type-name NAME", "--token-file FILE", "--url URL", "--status-map ID=STATE", "-h, --help", "(required)", "(default: https://mcp.ones.cn/mcp)", "Status mapping:", "Configuration:", "Examples:"}},
+		{[]string{"provider", "task", "connect", "ones", "--project", "some-id", "-h"}, []string{"Options:", "--status-map ID=STATE", "Examples:"}},
+		{[]string{"provider", "task", "connect", "ones", "--help", "--project", "some-id"}, []string{"Options:", "--project ID", "Examples:"}},
+		{[]string{"provider", "task", "connect", "yaml", "--help"}, []string{"Usage:", "Options:", "--path FILE", "Examples:"}},
+		{[]string{"provider", "coordination", "connect", "git", "--help"}, []string{"Usage:", "Options:", "--path REPO", "Examples:"}},
+		{[]string{"provider", "storage", "connect", "file", "--help"}, []string{"Usage:", "Options:", "--path DIR", "Examples:"}},
+	}
+	for _, tc := range cases {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			var out, errout bytes.Buffer
+			code := ExecuteWithService(tc.args, strings.NewReader(""), &out, &errout, core.Service{})
+			if code != 0 {
+				t.Fatalf("code %d: %s", code, errout.String())
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(out.String(), w) {
+					t.Errorf("missing %q in %q", w, out.String())
+				}
+			}
+		})
+	}
+	if _, err := os.Stat(config); !os.IsNotExist(err) {
+		t.Fatalf("help modified configuration: %v", err)
+	}
+}
+
+func TestFailedNameConnectPreservesExistingConfig(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "providers.yaml")
+	t.Setenv("MPCM_CONFIG", config)
+	original := []byte("task:\n  name: yaml\n  path: /tmp/existing-tasks.yaml\n")
+	if err := os.WriteFile(config, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errout bytes.Buffer
+	code := ExecuteWithService([]string{"provider", "task", "connect", "ones", "--project", "p", "--project-name", "MPCM", "--issue-type-name", "需求", "--token-file", "missing"}, strings.NewReader(""), &out, &errout, core.Service{})
+	if code == 0 || !strings.Contains(errout.String(), "exactly one") {
+		t.Fatalf("code=%d stderr=%s", code, errout.String())
+	}
+	got, err := os.ReadFile(config)
+	if err != nil || !bytes.Equal(got, original) {
+		t.Fatalf("configuration changed: %q %v", got, err)
+	}
+}
+
+func TestONESNamespaceRequiresMatchingProvider(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "providers.yaml")
+	t.Setenv("MPCM_CONFIG", config)
+	run := func(args ...string) (int, string, string) {
+		t.Helper()
+		var out, errout bytes.Buffer
+		code := ExecuteWithService(args, strings.NewReader(""), &out, &errout, core.Service{})
+		return code, out.String(), errout.String()
+	}
+	if code, out, errout := run("provider", "task", "ones", "--help"); code != 0 || !strings.Contains(out, "iteration search") {
+		t.Fatalf("unconfigured help %d %q %q", code, out, errout)
+	}
+	if code, _, errout := run("provider", "task", "ones", "iteration", "list"); code == 0 || !strings.Contains(errout, "not connected") {
+		t.Fatalf("unconfigured command: %d %q", code, errout)
+	}
+	if err := os.WriteFile(config, []byte("task:\n  name: yaml\n  path: /tmp/yaml-tasks\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errout := run("provider", "task", "ones", "info"); code == 0 || !strings.Contains(errout, "current: \"yaml\"") {
+		t.Fatalf("wrong provider: %d %q", code, errout)
+	}
+	if code, _, errout := run("provider", "task", "iteration", "list"); code == 0 || !strings.Contains(errout, "provider task ones") {
+		t.Fatalf("unqualified command accepted: %d %q", code, errout)
+	}
+	if code, out, errout := run("__complete", "provider", "task", ""); code != 0 || !strings.Contains(out, "ones") || strings.Contains(out, "\niteration\n") {
+		t.Fatalf("top-level completion: %d %q %q", code, out, errout)
 	}
 }

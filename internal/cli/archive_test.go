@@ -79,7 +79,7 @@ func TestIterationArchiveEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(0, "overview", "design", "put", "--overview", "-", "--section", "api="+section)
-	run(0, "feature description", "task", "create", "--title", "Feature", "--description", "-")
+	run(0, "feature description", "task", "create", "--title", "Feature", "--description-file", "-")
 	if got := run(1, "", "iteration", "archive", "i"); !strings.Contains(got, "not complete") {
 		t.Fatal(got)
 	}
@@ -90,7 +90,7 @@ func TestIterationArchiveEndToEnd(t *testing.T) {
 		Credential string
 		Fence      uint64
 	}
-	if err := json.Unmarshal([]byte(run(0, "", "task", "lease", "claim", "1", "--owner", "worker")), &lease); err != nil {
+	if err := json.Unmarshal([]byte(run(0, "", "task", "lease", "claim", "1", "--owner", "worker", "--formt-json")), &lease); err != nil {
 		t.Fatal(err)
 	}
 	credentials := []string{"--credential", lease.Credential, "--fence", fmt.Sprint(lease.Fence)}
@@ -132,7 +132,7 @@ func TestIterationArchiveEndToEnd(t *testing.T) {
 	run(1, "", "task", "create", "--title", "blocked")
 	run(1, "", "iteration", "archive", "i")
 	var lock core.LeaseRecord
-	if err = json.Unmarshal([]byte(run(0, "", "iteration", "archive", "lock", "i")), &lock); err != nil {
+	if err = json.Unmarshal([]byte(run(0, "", "iteration", "archive", "lock", "i", "--formt-json")), &lock); err != nil {
 		t.Fatal(err)
 	}
 	recovery := []string{"iteration", "archive", "recover", "i", "--session", lock.SessionID, "--actor", "operator", "--reason", "fault reconciled", "--confirm-reconciled"}
@@ -149,7 +149,7 @@ func TestIterationArchiveEndToEnd(t *testing.T) {
 	if got := run(0, "", "iteration", "archive", "status", "i"); strings.TrimSpace(got) != "tasks_archived" {
 		t.Fatal(got)
 	}
-	if err = json.Unmarshal([]byte(run(0, "", "iteration", "archive", "lock", "i")), &lock); err != nil {
+	if err = json.Unmarshal([]byte(run(0, "", "iteration", "archive", "lock", "i", "--formt-json")), &lock); err != nil {
 		t.Fatal(err)
 	}
 	recovery[5] = lock.SessionID
@@ -167,7 +167,7 @@ func TestIterationArchiveEndToEnd(t *testing.T) {
 	if got := run(0, "", "iteration", "list"); !strings.Contains(got, "archived") {
 		t.Fatal(got)
 	}
-	snapshot := run(0, "", "iteration", "archive", "show", "i")
+	snapshot := run(0, "", "iteration", "archive", "show", "i", "--formt-json")
 	for _, part := range []string{"overview", "Feature", "feature description", "chapter body"} {
 		if !strings.Contains(snapshot, part) {
 			t.Fatalf("snapshot missing %s", part)

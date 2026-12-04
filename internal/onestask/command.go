@@ -7,8 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"mpcm/internal/output"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 )
 
 // Command handles provider-specific commands for the selected ONES provider.
@@ -17,22 +19,22 @@ func Command(ctx context.Context, args []string, settings map[string]string, in 
 }
 func command(ctx context.Context, args []string, settings map[string]string, out io.Writer, client Client) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		_, err := fmt.Fprintln(out, "ONES task provider commands:\n  info             Show configured project and work item type\n  project search   Search projects by name\n  issue-type list  List project work item types\n  status list      List ONES project status IDs\n  status mappings  Show configured status mappings\n  --help           Show this help")
+		_, err := fmt.Fprintln(out, "ONES task provider commands:\n  info             Show configured project and work item type\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  status list      List ONES project status IDs\n  status mappings  Show configured status mappings\n  --help           Show this help")
 		return err
 	}
 	switch args[0] {
 	case "info":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
-			_, err := fmt.Fprintln(out, "Usage: mpcm provider task info")
+			_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones info")
 			return err
 		}
 		if len(args) != 1 {
 			return errors.New("info takes no arguments")
 		}
-		return json.NewEncoder(out).Encode(map[string]string{"url": settings["url"], "project": settings["project"], "issue_type": settings["issue_type"]})
+		return output.Write(out, output.JSON(ctx), map[string]string{"url": settings["url"], "project": settings["project"], "issue_type": settings["issue_type"]})
 	case "status":
 		if len(args) == 1 || (len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
-			_, err := fmt.Fprintln(out, "Usage: mpcm provider task status list|mappings\n  list      List ONES project status IDs and names as JSON\n  mappings  Show configured ID-to-unified-status mappings as JSON")
+			_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones status list|mappings\n  list      List ONES project status IDs and names\n  mappings  Show configured ID-to-unified-status mappings")
 			return err
 		}
 		if len(args) != 2 {
@@ -47,7 +49,7 @@ func command(ctx context.Context, args []string, settings map[string]string, out
 			if err := payloadError(result); err != nil {
 				return err
 			}
-			return writeJSON(out, result)
+			return writeResult(out, result, output.JSON(ctx))
 		case "mappings":
 			raw := settings["status_map"]
 			if raw == "" {
@@ -57,13 +59,57 @@ func command(ctx context.Context, args []string, settings map[string]string, out
 			if err := json.Unmarshal([]byte(raw), &mapping); err != nil {
 				return err
 			}
-			return json.NewEncoder(out).Encode(mapping)
+			return output.Write(out, output.JSON(ctx), mapping)
 		default:
 			return fmt.Errorf("unknown status command %q", args[1])
 		}
+	case "iteration":
+		if len(args) == 1 || args[1] == "--help" || args[1] == "-h" {
+			_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones iteration <list|search> [options]\n\nCommands:\n  list    List project iterations\n  search  Search project iterations by name\n\nRun either command with --help for options.")
+			return err
+		}
+		action := args[1]
+		if action != "list" && action != "search" {
+			return fmt.Errorf("unknown iteration command %q", action)
+		}
+		fs := flag.NewFlagSet("iteration "+action, flag.ContinueOnError)
+		fs.SetOutput(out)
+		project := fs.String("project", settings["project"], "ONES project ID (defaults to connected project)")
+		jsonOutput := fs.Bool("formt-json", false, "output JSON instead of a table")
+		var name *string
+		if action == "search" {
+			name = fs.String("name", "", "iteration name keyword (required)")
+		}
+		if err := fs.Parse(args[2:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return err
+		}
+		if fs.NArg() != 0 || strings.TrimSpace(*project) == "" {
+			return errors.New("iteration command requires a project ID and no positional arguments")
+		}
+		params := map[string]any{"projectID": *project}
+		if action == "search" {
+			if strings.TrimSpace(*name) == "" {
+				return errors.New("iteration search requires --name")
+			}
+			params["input"] = *name
+		}
+		var result json.RawMessage
+		if err := client.Call(ctx, "search_for_sprints", params, &result); err != nil {
+			return err
+		}
+		if err := payloadError(result); err != nil {
+			return err
+		}
+		if *jsonOutput || output.JSON(ctx) {
+			return writeResult(out, result, true)
+		}
+		return printIterations(out, result)
 	case "project":
 		if len(args) == 1 || args[1] == "--help" || args[1] == "-h" {
-			_, err := fmt.Fprintln(out, "Usage: mpcm provider task project search --name NAME")
+			_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones project search --name NAME")
 			return err
 		}
 		if args[1] != "search" {
@@ -88,10 +134,10 @@ func command(ctx context.Context, args []string, settings map[string]string, out
 		if err := payloadError(result); err != nil {
 			return err
 		}
-		return writeJSON(out, result)
+		return writeResult(out, result, output.JSON(ctx))
 	case "issue-type":
 		if len(args) == 1 || args[1] == "--help" || args[1] == "-h" {
-			_, err := fmt.Fprintln(out, "Usage: mpcm provider task issue-type list [--project ID]")
+			_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones issue-type list [--project ID]")
 			return err
 		}
 		if args[1] != "list" {
@@ -151,7 +197,7 @@ func command(ctx context.Context, args []string, settings map[string]string, out
 				cursor = strconv.FormatUint(n+1, 10)
 			}
 		}
-		return json.NewEncoder(out).Encode(types)
+		return output.Write(out, output.JSON(ctx), types)
 	default:
 		return fmt.Errorf("unknown ONES task provider command %q", args[0])
 	}
@@ -166,10 +212,46 @@ func payloadError(raw json.RawMessage) error {
 	}
 	return check(v.Result, v.Message)
 }
-func writeJSON(out io.Writer, raw json.RawMessage) error {
+func writeResult(out io.Writer, raw json.RawMessage, jsonMode bool) error {
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	if err := decoder.Decode(&v); err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(v)
+	return output.Write(out, jsonMode, v)
+}
+
+// 默认输出适合终端阅读的表格，JSON 保留服务原始结构供脚本使用。
+func printIterations(out io.Writer, raw json.RawMessage) error {
+	var response struct {
+		Data struct {
+			List []struct {
+				ID     string `json:"id"`
+				Name   string `json:"name"`
+				Status struct {
+					Name string `json:"name"`
+				} `json:"status"`
+				Owner struct {
+					Name string `json:"name"`
+				} `json:"owner"`
+				Start string `json:"planStartTime"`
+				End   string `json:"planEndTime"`
+			} `json:"list"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return fmt.Errorf("invalid ONES iteration response: %w", err)
+	}
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	if _, err := fmt.Fprintln(w, "ID\tNAME\tSTATUS\tOWNER\tSTART\tEND"); err != nil {
+		return err
+	}
+	for _, it := range response.Data.List {
+		clean := func(s string) string { return strings.NewReplacer("\t", " ", "\n", " ", "\r", " ").Replace(s) }
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", clean(it.ID), clean(it.Name), clean(it.Status.Name), clean(it.Owner.Name), clean(it.Start), clean(it.End)); err != nil {
+			return err
+		}
+	}
+	return w.Flush()
 }

@@ -5,11 +5,11 @@ description: 根据设计拆分任务、根据任务生成设计，并通过 CLI
 
 # mpcm
 
-CLI 不调用模型。先确认 provider 已装配，运行 `mpcm --help` 了解命令；输入使用命令选项和普通文本文件，`-` 代表标准输入。错误时检查 stderr 和退出状态，不声称未执行的操作成功。
+CLI 不调用模型。先确认 provider 已装配，运行 `mpcm --help` 了解命令；输入使用命令选项和普通文本文件，`-` 代表标准输入。默认输出面向终端；Agent 或脚本需要结构化结果时显式使用 `--formt-json`，例如 `mpcm task lease claim ID --owner 身份 --formt-json`。错误时检查 stderr 和退出状态，不声称未执行的操作成功。
 
 ## 从设计拆分任务
 
-运行 `mpcm design get`，根据整体设计与详细章节拆分可验收的任务。将任务描述写入文本文件，通过 `mpcm task create --title 标题 --description 文件` 逐个创建；先用 `mpcm task lease claim ID --owner 身份` 领取，再提供返回的 `--credential` 和 `--fence` 调用 `mpcm task refs` 关联章节，结束后释放租约。失败后先查询实际状态，避免重复创建。
+运行 `mpcm design get`，根据整体设计与详细章节拆分可验收的任务。将任务描述写入文本文件，通过 `mpcm task create --title 标题 --description-file 文件` 逐个创建；先用 `mpcm task lease claim ID --owner 身份` 领取，再提供返回的 `--credential` 和 `--fence` 调用 `mpcm task refs` 关联章节，结束后释放租约。失败后先查询实际状态，避免重复创建。
 
 ## 从任务生成设计
 

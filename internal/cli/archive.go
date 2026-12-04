@@ -1,20 +1,20 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
+	"mpcm/internal/output"
 
 	"github.com/spf13/cobra"
 	"mpcm/internal/core"
 )
 
-func addArchiveCommands(archive *cobra.Command, s *core.Service, out io.Writer) {
+func addArchiveCommands(archive *cobra.Command, s *core.Service, out io.Writer, jsonMode *bool) {
 	run := func(c *cobra.Command, args []string) error {
 		if err := s.ArchiveIteration(c.Context(), args[0]); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(out, "iteration archived")
+		_, err := writeMessage(out, *jsonMode, "iteration archived")
 		return err
 	}
 	archive.Use = "archive ID"
@@ -30,9 +30,7 @@ func addArchiveCommands(archive *cobra.Command, s *core.Service, out io.Writer) 
 		if err != nil {
 			return err
 		}
-		encoder := json.NewEncoder(out)
-		encoder.SetIndent("", "  ")
-		return encoder.Encode(result)
+		return output.Write(out, *jsonMode, result)
 	}})
 	archive.AddCommand(&cobra.Command{Use: "lock ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		if s.Coordination == nil {
@@ -42,7 +40,7 @@ func addArchiveCommands(archive *cobra.Command, s *core.Service, out io.Writer) 
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(r)
+		return output.Write(out, *jsonMode, r)
 	}})
 	var session, actor, reason string
 	var confirmed bool
@@ -71,7 +69,7 @@ func addArchiveCommands(archive *cobra.Command, s *core.Service, out io.Writer) 
 		if _, err = s.Coordination.CompleteRecovery(ctx, key, r.Revision); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(out, "iteration lock recovered")
+		_, err = writeMessage(out, *jsonMode, "iteration lock recovered")
 		return err
 	}}
 	recover.Flags().StringVar(&session, "session", "", "session from archive lock")

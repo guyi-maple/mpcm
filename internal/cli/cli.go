@@ -4,7 +4,6 @@ package cli
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"mpcm/internal/core"
+	"mpcm/internal/output"
 	"mpcm/internal/providerconfig"
 )
 
@@ -32,10 +32,13 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	root.SetOut(out)
 	root.SetErr(errOut)
 	var iterationID string
+	var jsonMode bool
 	var iterationTasks core.IterationTaskStore
 	var iterationRoot core.StorageProvider
+	root.PersistentFlags().BoolVar(&jsonMode, "formt-json", false, "output JSON instead of terminal text")
 	root.PersistentFlags().StringVar(&iterationID, "iteration", "", "current iteration for task creation, design and references")
 	root.PersistentPreRunE = func(c *cobra.Command, args []string) error {
+		c.SetContext(output.WithJSON(c.Context(), jsonMode))
 		if c.Annotations["provider-connect"] == "true" {
 			return nil
 		}
@@ -76,6 +79,20 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	for _, kind := range []string{"task", "coordination", "storage"} {
 		kind := kind
 		group := &cobra.Command{Use: kind + " [command]", Short: "Connect and inspect the " + kind + " provider", ValidArgsFunction: providerCompletion(kind), DisableFlagParsing: true, Annotations: map[string]string{"provider-connect": "true"}, RunE: func(c *cobra.Command, args []string) error {
+			// Provider 子命令自行解析参数，提取统一输出开关。
+			filtered := make([]string, 0, len(args))
+			for _, arg := range args {
+				switch arg {
+				case "--formt-json", "--formt-json=true":
+					jsonMode = true
+				case "--formt-json=false":
+					jsonMode = false
+				default:
+					filtered = append(filtered, arg)
+				}
+			}
+			args = filtered
+			c.SetContext(output.WithJSON(c.Context(), jsonMode))
 			if len(args) > 0 && args[0] == "connect" {
 				if len(args) < 2 {
 					return fmt.Errorf("usage: mpcm provider %s connect NAME [provider options]", kind)
@@ -84,8 +101,24 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 					_, err := fmt.Fprintf(out, "Usage: mpcm provider %s connect NAME [provider options]\nAvailable providers: %s\nRun mpcm provider %s connect NAME --help for options.\n", kind, strings.Join(providerNames(kind), ", "), kind)
 					return err
 				}
-				if len(args) == 3 && (args[2] == "--help" || args[2] == "-h") && providerConnectHelp(out, kind, args[1]) {
-					return nil
+				for _, arg := range args[2:] {
+					if (arg == "--help" || arg == "-h") && providerConnectHelp(out, kind, args[1]) {
+						return nil
+					}
+				}
+				if jsonMode && (args[1] == "yaml" || args[1] == "file") {
+					hasPath := false
+					for i, arg := range args[2:] {
+						if strings.HasPrefix(arg, "--path=") && strings.TrimSpace(strings.TrimPrefix(arg, "--path=")) != "" {
+							hasPath = true
+						}
+						if arg == "--path" && i+3 < len(args) && strings.TrimSpace(args[i+3]) != "" {
+							hasPath = true
+						}
+					}
+					if !hasPath {
+						return fmt.Errorf("--path is required with --formt-json to avoid interactive prompts")
+					}
 				}
 				if err := providerconfig.Connect(c.Context(), kind, args[1], args[2:], in, out); err != nil {
 					if errors.Is(err, flag.ErrHelp) {
@@ -93,20 +126,40 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 					}
 					return err
 				}
+				if jsonMode {
+					return output.Write(out, true, map[string]string{"kind": kind, "provider": args[1], "status": "connected"})
+				}
 				_, err := fmt.Fprintf(out, "%s provider connected: %s\n", kind, args[1])
 				return err
 			}
 			if len(args) == 0 || (len(args) == 1 && (args[0] == "--help" || args[0] == "-h")) {
-				fmt.Fprintf(out, "Usage: mpcm provider %s connect NAME [provider options]\nAvailable providers: %s\nProvider commands depend on the selected provider. Use connect NAME --help for options.\n", kind, strings.Join(providerNames(kind), ", "))
+				fmt.Fprintf(out, "Usage: mpcm provider %s connect NAME [provider options]\nAvailable providers: %s\nProvider commands depend on the selected provider. Use connect NAME --help for options.\nOptions: --formt-json outputs JSON instead of terminal text.\n", kind, strings.Join(providerNames(kind), ", "))
 				if kind == "task" {
-					fmt.Fprintln(out, "Commands: info; ONES also provides status list, status mappings, project search --name NAME and issue-type list [--project ID].")
+					fmt.Fprintln(out, "Commands: info; ones (ONES-specific commands, including ones project search). Run mpcm provider task ones --help.")
 				} else {
 					fmt.Fprintln(out, "Commands: info")
 				}
-				if err := providerconfig.Command(c.Context(), kind, []string{"--help"}, in, out); err != nil {
-					return nil
+				// 已连接的通用 info 仍显示后端提供的简要帮助。
+				if kind != "task" {
+					_ = providerconfig.Command(c.Context(), kind, []string{"--help"}, in, out)
+				} else if cfg, err := providerconfig.Load(); err == nil && cfg.Task.Name == "yaml" {
+					_ = providerconfig.Command(c.Context(), kind, []string{"--help"}, in, out)
 				}
 				return nil
+			}
+			if kind == "task" && len(args) > 0 && args[0] == "ones" {
+				sub := args[1:]
+				if len(sub) == 0 || (len(sub) == 1 && (sub[0] == "--help" || sub[0] == "-h")) {
+					_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones COMMAND [options]\n\nONES commands:\n  info             Show ONES configuration\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  status list      List project status IDs\n  status mappings  Show configured status mappings\n\nOptions:\n      --formt-json  Output JSON instead of terminal text")
+					return err
+				}
+				if providerHelp(out, kind, args) {
+					return nil
+				}
+				return providerconfig.CommandNamed(c.Context(), kind, "ones", sub, in, out)
+			}
+			if kind == "task" && len(args) > 0 && args[0] != "info" {
+				return fmt.Errorf("unknown task provider command %q; ONES-specific commands use mpcm provider task ones", args[0])
 			}
 			if providerHelp(out, kind, args) {
 				return nil
@@ -114,6 +167,9 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			return providerconfig.Command(c.Context(), kind, args, in, out)
 		}}
 		providers.AddCommand(group)
+	}
+	missingCoordination := func() error {
+		return fmt.Errorf("%w: coordination provider; current directory is not a Git repository; run 'mpcm provider coordination connect git --path REPO'", core.ErrNotConfigured)
 	}
 	guardWrite := func(cmd *cobra.Command, explicitIteration bool) {
 		run := cmd.RunE
@@ -128,6 +184,9 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			phases, ok := iterationRoot.(core.IterationArchiveStateStore)
 			if !ok {
 				return core.ErrNotConfigured
+			}
+			if s.Coordination == nil {
+				return missingCoordination()
 			}
 			return core.WithIterationLock(c.Context(), s.Coordination, id, c.CommandPath(), core.IterationLockTTL, func() error {
 				phase, err := phases.GetArchivePhase(c.Context(), id)
@@ -170,6 +229,9 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		return string(b), e
 	}
 	printTask := func(t core.Task) error {
+		if jsonMode {
+			return output.Write(out, true, t)
+		}
 		_, e := fmt.Fprintf(out, "id: %s\ntitle: %s\nstatus: %s\n", t.ID, t.Title, t.Status)
 		if e != nil {
 			return e
@@ -187,7 +249,13 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		_, e = fmt.Fprintf(out, "version: %s\ndesign-refs: %s\ndescription:\n%s\n", t.Version, strings.Join(t.DesignRefs, ", "), t.Description)
 		return e
 	}
-	root.AddCommand(&cobra.Command{Use: "version", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { _, e := fmt.Fprintln(out, Version); return e }})
+	root.AddCommand(&cobra.Command{Use: "version", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
+		if jsonMode {
+			return output.Write(out, true, map[string]string{"version": Version})
+		}
+		_, e := fmt.Fprintln(out, Version)
+		return e
+	}})
 	iteration := &cobra.Command{Use: "iteration", Short: "Manage iterations"}
 	root.AddCommand(iteration)
 	var iterationName string
@@ -202,7 +270,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if err := store.CreateIteration(c.Context(), core.Iteration{ID: a[0], Name: iterationName, State: "active"}); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(out, "iteration created")
+		_, err := writeMessage(out, jsonMode, "iteration created")
 		return err
 	}}
 	createIteration.Flags().StringVar(&iterationName, "name", "", "iteration name")
@@ -219,7 +287,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if err := store.BindProviderIteration(c.Context(), a[0], s.TaskNamespace, core.ProviderIteration{ID: providerIteration}); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(out, "provider iteration bound")
+		_, err := writeMessage(out, jsonMode, "provider iteration bound")
 		return core.NotApplied(err)
 	}}
 	bind.Flags().StringVar(&providerIteration, "provider-iteration", "", "remote task provider iteration ID (required)")
@@ -237,7 +305,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if !found {
 			return fmt.Errorf("no provider iteration binding for %q", a[0])
 		}
-		return json.NewEncoder(out).Encode(binding)
+		return output.Write(out, jsonMode, binding)
 	}})
 
 	iteration.AddCommand(&cobra.Command{Use: "current ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
@@ -251,6 +319,9 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if err := providerconfig.SetCurrentIteration(a[0]); err != nil {
 			return err
 		}
+		if jsonMode {
+			return output.Write(out, true, map[string]string{"iteration": a[0]})
+		}
 		_, err := fmt.Fprintf(out, "current iteration: %s\n", a[0])
 		return err
 	}})
@@ -262,6 +333,9 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		items, err := store.ListIterations(c.Context())
 		if err != nil {
 			return err
+		}
+		if jsonMode {
+			return output.Write(out, true, items)
 		}
 		for _, v := range items {
 			if _, err = fmt.Fprintf(out, "%s\t%s\t%s\n", v.ID, v.State, strconv.Quote(v.Name)); err != nil {
@@ -297,14 +371,14 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if err := iterationTasks.AddIterationTask(c.Context(), a[0], s.TaskNamespace, a[1]); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(out, "task associated")
+		_, err = writeMessage(out, jsonMode, "task associated")
 		return core.NotApplied(err)
 	}}
 	guardWrite(addTask, true)
 	iteration.AddCommand(addTask)
 	archive := &cobra.Command{Use: "archive", Short: "Archive an iteration and inspect its progress"}
 	iteration.AddCommand(archive)
-	addArchiveCommands(archive, &s, out)
+	addArchiveCommands(archive, &s, out, &jsonMode)
 	archive.AddCommand(&cobra.Command{Use: "status ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
 		store, ok := s.Storage.(core.IterationArchiveStateStore)
 		if !ok {
@@ -315,6 +389,12 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			return err
 		}
 		if phase == "" {
+			phase = "not_started"
+		}
+		if jsonMode {
+			return output.Write(out, true, map[string]core.ArchivePhase{"phase": phase})
+		}
+		if phase == "not_started" {
 			_, err = fmt.Fprintln(out, "not_started")
 		} else {
 			_, err = fmt.Fprintln(out, phase)
@@ -336,6 +416,9 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if err = core.CheckIterationTasksComplete(c.Context(), completion, ids); err != nil {
 			return err
 		}
+		if jsonMode {
+			return output.Write(out, true, map[string]any{"complete": true, "task_count": len(ids), "archived": false})
+		}
 		_, err = fmt.Fprintf(out, "all %d tasks are complete; archive has not been performed\n", len(ids))
 		return err
 	}})
@@ -345,6 +428,9 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		d, e := s.Design(c.Context())
 		if e != nil {
 			return e
+		}
+		if jsonMode {
+			return output.Write(out, true, d)
 		}
 		if _, e = fmt.Fprintf(out, "# Overview\n\n%s\n", d.Overview); e != nil {
 			return e
@@ -394,7 +480,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if e = s.SaveDesign(c.Context(), d); e != nil {
 			return e
 		}
-		_, e = fmt.Fprintln(out, "design saved")
+		_, e = writeMessage(out, jsonMode, "design saved")
 		return core.NotApplied(e)
 	}}
 	put.Flags().StringVar(&overview, "overview", "", "overview file, or - for stdin")
@@ -429,6 +515,9 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if err != nil {
 			return err
 		}
+		if jsonMode {
+			return output.Write(out, true, tasks)
+		}
 		for _, t := range tasks {
 			if _, err = fmt.Fprintf(out, "%s\t%s\t%s\t%s\n", t.ID, t.Status, t.Version, strconv.Quote(t.Title)); err != nil {
 				return err
@@ -446,6 +535,15 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		tasks, err := listIterationTasks(c)
 		if err != nil {
 			return err
+		}
+		if jsonMode {
+			children := []core.Task{}
+			for _, t := range tasks {
+				if t.ParentID == a[0] {
+					children = append(children, t)
+				}
+			}
+			return output.Write(out, true, children)
 		}
 		return printChildren(out, tasks, a[0])
 	}})
@@ -465,6 +563,12 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		id := ""
 		if len(a) > 0 {
 			id = a[0]
+		}
+		if jsonMode {
+			if err := printTaskTree(io.Discard, tasks, id); err != nil {
+				return err
+			}
+			return output.Write(out, true, taskTreeJSON(tasks, id))
 		}
 		return printTaskTree(out, tasks, id)
 	}})
@@ -487,6 +591,9 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if e != nil {
 			return e
 		}
+		if jsonMode {
+			return output.Write(out, true, v)
+		}
 		if e = printTask(v.Task); e != nil {
 			return e
 		}
@@ -505,18 +612,24 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		}
 		return nil
 	}})
-	var title, description, parentID string
-	create := &cobra.Command{Use: "create", Short: "Create a task; description reads a file or stdin", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	var title, description, descriptionFile, parentID string
+	create := &cobra.Command{Use: "create", Short: "Create a task with a text or file description", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if iterationID == "" {
 			return core.NotApplied(fmt.Errorf("no current iteration; use mpcm iteration current ID"))
 		}
 		if iterationTasks == nil || s.TaskNamespace == "" {
 			return core.NotApplied(core.ErrNotConfigured)
 		}
-		var d string
+		if c.Flags().Changed("description") && c.Flags().Changed("description-file") {
+			return core.NotApplied(fmt.Errorf("--description and --description-file cannot be used together"))
+		}
+		d := description
 		var e error
-		if description != "" {
-			d, e = read(description)
+		if c.Flags().Changed("description-file") {
+			if descriptionFile == "" {
+				return core.NotApplied(fmt.Errorf("--description-file requires a file path or - for stdin"))
+			}
+			d, e = read(descriptionFile)
 			if e != nil {
 				return core.NotApplied(e)
 			}
@@ -563,7 +676,8 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	}}
 	create.Flags().StringVar(&title, "title", "", "task title")
 	create.Flags().StringVar(&parentID, "parent", "", "parent task ID in the selected iteration")
-	create.Flags().StringVar(&description, "description", "", "description file, or - for stdin")
+	create.Flags().StringVar(&description, "description", "", "task description text")
+	create.Flags().StringVar(&descriptionFile, "description-file", "", "description file, or - for stdin")
 	guardWrite(create, false)
 	task.AddCommand(create)
 	var version, credential string
@@ -611,13 +725,13 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			return err
 		}
 		if s.Coordination == nil {
-			return core.ErrNotConfigured
+			return missingCoordination()
 		}
 		r, err := s.Coordination.Get(c.Context(), a[0])
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(r)
+		return output.Write(out, jsonMode, r)
 	}})
 	var session, recoveryActor, reason string
 	var confirmed bool
@@ -626,7 +740,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			return err
 		}
 		if s.Coordination == nil {
-			return core.ErrNotConfigured
+			return missingCoordination()
 		}
 		if !confirmed {
 			return fmt.Errorf("--confirm-stopped is required after verifying the agent has stopped")
@@ -635,7 +749,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(r)
+		return output.Write(out, jsonMode, r)
 	}}
 	recoverCmd.Flags().StringVar(&session, "session", "", "expected expired session ID")
 	recoverCmd.Flags().StringVar(&recoveryActor, "actor", "", "authorizing user")
@@ -650,13 +764,13 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			return err
 		}
 		if s.Coordination == nil {
-			return core.ErrNotConfigured
+			return missingCoordination()
 		}
 		r, err := s.Coordination.Renew(c.Context(), a[0], renewOwner, renewSession, generation, ttl)
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(r)
+		return output.Write(out, jsonMode, r)
 	}}
 	renew.Flags().StringVar(&renewOwner, "owner", "", "lease owner")
 	renew.Flags().StringVar(&renewSession, "credential", "", "lease credential")
@@ -670,7 +784,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			return core.NotApplied(err)
 		}
 		if s.Coordination == nil {
-			return core.NotApplied(core.ErrNotConfigured)
+			return core.NotApplied(missingCoordination())
 		}
 		if err := s.EnsureTaskMutable(c.Context(), a[0]); err != nil {
 			return core.NotApplied(err)
@@ -687,7 +801,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			}
 			return err
 		}
-		return core.NotApplied(json.NewEncoder(out).Encode(map[string]any{"credential": secret, "fence": r.Generation, "expires_at": r.ExpiresAt}))
+		return core.NotApplied(output.Write(out, jsonMode, map[string]any{"credential": secret, "fence": r.Generation, "expires_at": r.ExpiresAt}))
 	}}
 	claim.Flags().StringVar(&claimOwner, "owner", "", "lease owner")
 	claim.Flags().DurationVar(&claimTTL, "ttl", time.Minute, "lease duration")
@@ -700,13 +814,13 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			return err
 		}
 		if s.Coordination == nil {
-			return core.ErrNotConfigured
+			return missingCoordination()
 		}
 		r, err := s.Coordination.Release(c.Context(), a[0], releaseOwner, releaseCredential, releaseFence)
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(r)
+		return output.Write(out, jsonMode, r)
 	}}
 	release.Flags().StringVar(&releaseOwner, "owner", "", "lease owner")
 	release.Flags().StringVar(&releaseCredential, "credential", "", "lease credential")
@@ -718,7 +832,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			return err
 		}
 		if s.Coordination == nil {
-			return core.ErrNotConfigured
+			return missingCoordination()
 		}
 		if !checked {
 			return fmt.Errorf("--confirm-reconciled is required after verifying all previous writes have ended and task state is reconciled")
@@ -731,7 +845,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(r)
+		return output.Write(out, jsonMode, r)
 	}}
 	finish.Flags().BoolVar(&checked, "confirm-reconciled", false, "confirm old writes have ended and task state is reconciled")
 	lease.AddCommand(finish)

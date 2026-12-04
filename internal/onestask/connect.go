@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -32,19 +33,35 @@ func (m statusMappings) Set(value string) error {
 }
 
 func Connect(ctx context.Context, args []string, in io.Reader, out io.Writer) (map[string]string, error) {
+	return connect(ctx, args, in, out, func(endpoint, tokenPath string) Client { return HTTPClient{URL: endpoint, TokenFile: tokenPath} })
+}
+
+// 注入客户端使名称解析可使用真实协议形状的测试替身，无需网络。
+func connect(ctx context.Context, args []string, in io.Reader, out io.Writer, clientFactory func(string, string) Client) (map[string]string, error) {
 	fs := flag.NewFlagSet("ones", flag.ContinueOnError)
 	fs.SetOutput(out)
 	mapping := statusMappings{}
 	fs.Var(mapping, "status-map", "map ONES status ID to todo, doing or done; repeatable")
 	endpoint := fs.String("url", "https://mcp.ones.cn/mcp", "ONES MCP URL")
 	project := fs.String("project", "", "ONES project ID")
+	projectName := fs.String("project-name", "", "exact ONES project name")
 	issueType := fs.String("issue-type", "", "ONES issue type ID")
+	issueTypeName := fs.String("issue-type-name", "", "exact ONES issue type name")
 	tokenFile := fs.String("token-file", "", "file containing ONES MCP token")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
-	if fs.NArg() != 0 || *project == "" || *issueType == "" || *tokenFile == "" {
-		return nil, errors.New("--project, --issue-type and --token-file are required")
+	if fs.NArg() != 0 || *tokenFile == "" {
+		return nil, errors.New("--token-file is required; unexpected positional arguments are not allowed")
+	}
+	if (*project == "") == (*projectName == "") {
+		return nil, errors.New("provide exactly one of --project or --project-name")
+	}
+	if (*issueType == "") == (*issueTypeName == "") {
+		return nil, errors.New("provide exactly one of --issue-type or --issue-type-name")
+	}
+	if (*projectName != "" && strings.TrimSpace(*projectName) == "") || (*issueTypeName != "" && strings.TrimSpace(*issueTypeName) == "") {
+		return nil, errors.New("project and issue type names must not be blank")
 	}
 	u, err := url.Parse(*endpoint)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
@@ -61,32 +78,80 @@ func Connect(ctx context.Context, args []string, in io.Reader, out io.Writer) (m
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 		return nil, errors.New("token file must be regular and accessible only by its owner")
 	}
-	client := HTTPClient{URL: *endpoint, TokenFile: tokenPath}
-	var types struct {
-		IssueTypes []struct {
-			ID string `json:"id"`
-		} `json:"issueTypes"`
-		PageInfo struct {
-			HasNext   bool   `json:"hasNextPage"`
-			EndCursor string `json:"endCursor"`
-		} `json:"pageInfo"`
-	}
-	cursor := ""
-	found := false
-	for {
-		args := map[string]any{"projectID": *project}
-		if cursor != "" {
-			args["cursor"] = cursor
+
+	client := clientFactory(*endpoint, tokenPath)
+	if *projectName != "" {
+		var result struct {
+			Result  string `json:"result"`
+			Message string `json:"message"`
+			Data    struct {
+				List []struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				} `json:"list"`
+			} `json:"data"`
 		}
-		if err = client.Call(ctx, "get_issue_types", args, &types); err != nil {
-			return nil, fmt.Errorf("verify ONES issue types: %w", err)
+		if err = client.Call(ctx, "search_for_projects", map[string]any{"input": *projectName}, &result); err != nil {
+			return nil, fmt.Errorf("search ONES projects: %w", err)
 		}
-		for _, t := range types.IssueTypes {
-			if t.ID == *issueType {
-				found = true
+		if err = check(result.Result, result.Message); err != nil {
+			return nil, err
+		}
+		// 搜索至多返回 50 个项目，满页不能证明结果唯一。
+		if len(result.Data.List) >= 50 {
+			return nil, fmt.Errorf("project search returned 50 results and may be truncated; use --project with an exact ID")
+		}
+		var matches []namedID
+		for _, item := range result.Data.List {
+			if item.Name == *projectName {
+				matches = append(matches, namedID{item.ID, item.Name})
 			}
 		}
-		if found || !types.PageInfo.HasNext {
+		*project, err = selectNamed("project", *projectName, "--project", matches)
+		if err != nil {
+			return nil, err
+		}
+	}
+	cursor := ""
+	seen := map[string]bool{}
+	found := false
+	var matches []namedID
+	for {
+		if seen[cursor] {
+			return nil, errors.New("repeated ONES issue type cursor")
+		}
+		seen[cursor] = true
+		var types struct {
+			Result     string `json:"result"`
+			Message    string `json:"message"`
+			IssueTypes []struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"issueTypes"`
+			PageInfo struct {
+				HasNext   bool   `json:"hasNextPage"`
+				EndCursor string `json:"endCursor"`
+			} `json:"pageInfo"`
+		}
+		params := map[string]any{"projectID": *project}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		if err = client.Call(ctx, "get_issue_types", params, &types); err != nil {
+			return nil, fmt.Errorf("verify ONES issue types: %w", err)
+		}
+		if err = check(types.Result, types.Message); err != nil {
+			return nil, err
+		}
+		for _, t := range types.IssueTypes {
+			if *issueType != "" && t.ID == *issueType {
+				found = true
+			}
+			if *issueTypeName != "" && t.Name == *issueTypeName {
+				matches = append(matches, namedID{t.ID, t.Name})
+			}
+		}
+		if (found && *issueTypeName == "") || !types.PageInfo.HasNext {
 			break
 		}
 		if types.PageInfo.EndCursor == "" || types.PageInfo.EndCursor == cursor {
@@ -100,9 +165,15 @@ func Connect(ctx context.Context, args []string, in io.Reader, out io.Writer) (m
 			cursor = strconv.FormatUint(n+1, 10)
 		}
 	}
-	if !found {
+	if *issueTypeName != "" {
+		*issueType, err = selectNamed("issue type", *issueTypeName, "--issue-type", matches)
+		if err != nil {
+			return nil, err
+		}
+	} else if !found {
 		return nil, errors.New("issue type not found in ONES project")
 	}
+
 	var fields struct {
 		Result  string `json:"result"`
 		Message string `json:"message"`
@@ -118,4 +189,35 @@ func Connect(ctx context.Context, args []string, in io.Reader, out io.Writer) (m
 		return nil, err
 	}
 	return map[string]string{"url": *endpoint, "project": *project, "issue_type": *issueType, "token_file": tokenPath, "status_map": string(encoded)}, nil
+}
+
+// 名称重复时不猜测目标，输出稳定排序的候选 ID 供用户选择。
+type namedID struct{ ID, Name string }
+
+func selectNamed(kind, name, flagName string, matches []namedID) (string, error) {
+	unique := map[string]namedID{}
+	for _, m := range matches {
+		if m.ID == "" {
+			return "", fmt.Errorf("ONES %s %q has no ID", kind, name)
+		}
+		unique[m.ID] = m
+	}
+	if len(unique) == 0 {
+		return "", fmt.Errorf("ONES %s named %q not found", kind, name)
+	}
+	if len(unique) == 1 {
+		for id := range unique {
+			return id, nil
+		}
+	}
+	ids := make([]string, 0, len(unique))
+	for id := range unique {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var lines []string
+	for _, id := range ids {
+		lines = append(lines, fmt.Sprintf("  %s  %s", id, unique[id].Name))
+	}
+	return "", fmt.Errorf("multiple ONES %ss named %q; select an ID with %s:\n%s", kind, name, flagName, strings.Join(lines, "\n"))
 }

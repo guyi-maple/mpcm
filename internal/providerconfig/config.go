@@ -134,6 +134,12 @@ func (c Config) Resolve(s core.Service) (core.Service, error) {
 			return s, fmt.Errorf("unknown task provider %q", c.Task.Name)
 		}
 	}
+	if c.Coordination.Name == "" && s.Coordination == nil {
+		// 自动发现仅选择本地仓库；不同克隆不会自动共享协调状态。
+		if repo, err := gitcoordination.Repository(context.Background(), ""); err == nil {
+			s.Coordination = gitcoordination.Provider{Repo: repo}
+		}
+	}
 	if c.Coordination.Name != "" {
 		switch c.Coordination.Name {
 		case "git":
@@ -178,6 +184,14 @@ func Connect(ctx context.Context, kind, name string, args []string, in io.Reader
 
 // Command dispatches provider-specific commands to the currently connected provider.
 func Command(ctx context.Context, kind string, args []string, in io.Reader, out io.Writer) error {
+	return command(ctx, kind, "", args, in, out)
+}
+
+// CommandNamed 防止显式命名的命令误用当前已连接的其他 Provider。
+func CommandNamed(ctx context.Context, kind, name string, args []string, in io.Reader, out io.Writer) error {
+	return command(ctx, kind, name, args, in, out)
+}
+func command(ctx context.Context, kind, expected string, args []string, in io.Reader, out io.Writer) error {
 	cfg, err := Load()
 	if err != nil {
 		return err
@@ -188,6 +202,13 @@ func Command(ctx context.Context, kind string, args []string, in io.Reader, out 
 		selection = cfg.Task
 	case "coordination":
 		selection = cfg.Coordination
+		if selection.Name == "" {
+			repo, err := gitcoordination.Repository(ctx, "")
+			if err != nil {
+				return fmt.Errorf("coordination provider not configured and current directory is not a Git repository: %w", err)
+			}
+			selection = Selection{Name: "git", Settings: map[string]string{"path": repo}}
+		}
 	case "storage":
 		selection = cfg.Storage
 		if selection.Name == "" {
@@ -198,6 +219,9 @@ func Command(ctx context.Context, kind string, args []string, in io.Reader, out 
 	}
 	if selection.Name == "" {
 		return fmt.Errorf("%s provider not connected", kind)
+	}
+	if expected != "" && selection.Name != expected {
+		return fmt.Errorf("%s provider %q is not connected (current: %q); use mpcm provider %s connect %s", kind, expected, selection.Name, kind, expected)
 	}
 	handler, ok := commands[kind][selection.Name]
 	if !ok {
