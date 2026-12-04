@@ -19,4 +19,4 @@ CLI 不调用模型。先确认 provider 已装配，运行 `mpcm --help` 了解
 
 用 `mpcm task get ID` 获取状态和版本，先以 `mpcm task lease claim ID --owner 身份` 领取租约，再携带返回的凭证与 fencing token 执行状态转换；只有成功后才开始工作。用 `mpcm task context ID` 获取任务、总体设计和相关详细设计。完成真实实现及验证后重新读取任务，以最新版本执行状态转换。冲突或提交结果未知时重新读取，不强制覆盖；报告实际验证和未解决问题。
 
-本地验证时为每条命令传入相同的 `--test-state 路径`；测试替身的状态为 `todo → doing → done`，仅用于测试。它不提供生产级认证或权限。
+通过 `mpcm provider task connect yaml --path 路径` 和 `mpcm provider coordination connect git --path 仓库路径` 配置后续命令使用的 provider；本地 YAML 后端的状态为 `todo → doing → done`。

@@ -16,4 +16,4 @@ Git 协调实现使用共享仓库中每任务一个 ref，并用 `git update-re
 
 `task lease claim ID --owner NAME` 输出凭证和 fencing token，妥善保存凭证。`task refs` 和 `task transition` 需要 `--credential` 和 `--fence`。`task lease renew` 续期，`task lease release` 在确认任务操作结束后释放。`task lease get` 查看状态；`task lease recover` 在用户确认原 Agent 停止后启动恢复，`task lease finish-recovery --confirm-reconciled` 在人工核实旧请求已经终止且任务状态已核对后开放重新领取。
 
-`--test-state PATH` 使用本地测试 provider 和相邻 Git 仓库，仅用于验证流程；正式 Task Provider 尚未装配。
+通过 `provider task connect yaml --path PATH` 和 `provider coordination connect git --path PATH` 保存项目配置，后续 CLI 命令使用统一的 TaskProvider 和 CoordinationProvider 接口。配置默认存放在当前目录的 `.mpcm/providers.yaml`，可用 `MPCM_CONFIG` 指定其他文件。YAML Task Provider 使用文件级锁与临时文件替换；状态流转为 `todo → doing → done`。Git 协调仓库需事先创建。设计存储尚未提供连接命令。

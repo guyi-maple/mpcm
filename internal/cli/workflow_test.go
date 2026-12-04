@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"mpcm/internal/core"
+	"mpcm/internal/testprovider"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,11 +15,15 @@ import (
 
 func TestWorkflow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
+	t.Setenv("MPCM_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
+	service, err := testprovider.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	run := func(input string, args ...string) []byte {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		args = append([]string{"--test-state", path}, args...)
-		if code := ExecuteWithService(args, strings.NewReader(input), &out, &stderr, core.Service{}); code != 0 {
+		if code := ExecuteWithService(args, strings.NewReader(input), &out, &stderr, service); code != 0 {
 			t.Fatalf("%v: %s", args, stderr.String())
 		}
 		return out.Bytes()
@@ -50,11 +56,15 @@ func TestWorkflow(t *testing.T) {
 
 func TestLeaseRecoveryWorkflow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
+	t.Setenv("MPCM_CONFIG", filepath.Join(t.TempDir(), "config.yaml"))
+	service, err := testprovider.New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	run := func(want int, args ...string) []byte {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		args = append([]string{"--test-state", path}, args...)
-		if code := ExecuteWithService(args, strings.NewReader(""), &out, &stderr, core.Service{}); code != want {
+		if code := ExecuteWithService(args, strings.NewReader(""), &out, &stderr, service); code != want {
 			t.Fatalf("%v: code %d: %s", args, code, stderr.String())
 		}
 		return out.Bytes()
@@ -89,4 +99,77 @@ func TestLeaseRecoveryWorkflow(t *testing.T) {
 	run(1, "task", "lease", "finish-recovery", "1")
 	run(0, "task", "lease", "finish-recovery", "1", "--confirm-reconciled")
 	run(0, "task", "lease", "claim", "1", "--owner", "other")
+}
+
+func TestYAMLTaskProviderWithCoordination(t *testing.T) {
+	dir := t.TempDir()
+	tasks := filepath.Join(dir, "tasks.yaml")
+	repo := filepath.Join(dir, "coord.git")
+	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "config", "providers.yaml"))
+	if out, err := exec.Command("git", "init", "--bare", repo).CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	run := func(want int, args ...string) []byte {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if code := ExecuteWithService(args, strings.NewReader(""), &out, &stderr, core.Service{}); code != want {
+			t.Fatalf("%v: %s", args, stderr.String())
+		}
+		return out.Bytes()
+	}
+	run(0, "provider", "task", "connect", "yaml", "--path", tasks)
+	run(0, "provider", "coordination", "connect", "git", "--path", repo)
+	run(1, "provider", "coordination", "connect", "git", "--path", filepath.Join(dir, "missing"))
+	run(0, "task", "create", "--title", "YAML task")
+	var lease struct {
+		Credential string `json:"credential"`
+		Fence      uint64 `json:"fence"`
+	}
+	if err := json.Unmarshal(run(0, "task", "lease", "claim", "1", "--owner", "agent"), &lease); err != nil {
+		t.Fatal(err)
+	}
+	run(1, "task", "transition", "1", "--actor", "agent", "--version", "1", "--from", "todo", "--to", "doing", "--credential", "wrong", "--fence", fmt.Sprint(lease.Fence))
+	run(0, "task", "transition", "1", "--actor", "agent", "--version", "1", "--from", "todo", "--to", "doing", "--credential", lease.Credential, "--fence", fmt.Sprint(lease.Fence))
+	if got := string(run(0, "task", "get", "1")); !strings.Contains(got, "status: doing") {
+		t.Fatal(got)
+	}
+	if _, err := os.Stat(tasks); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "other.yaml")
+	run(0, "provider", "task", "connect", "yaml", "--path", other)
+	if got := string(run(0, "task", "list")); got != "" {
+		t.Fatalf("switched provider returned old tasks: %q", got)
+	}
+}
+
+func TestProviderConnectPromptsAndKeepsPreviousOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "config.yaml"))
+	target := filepath.Join(dir, "tasks.yaml")
+	run := func(input string, args ...string) (int, string, string) {
+		var out, stderr bytes.Buffer
+		code := ExecuteWithService(args, strings.NewReader(input), &out, &stderr, core.Service{})
+		return code, out.String(), stderr.String()
+	}
+	code, out, errout := run(target+"\n", "provider", "task", "connect", "yaml")
+	if code != 0 || !strings.Contains(out, "YAML task file path:") {
+		t.Fatalf("code %d %q %q", code, out, errout)
+	}
+	code, _, errout = run("", "task", "create", "--title", "kept")
+	if code != 0 {
+		t.Fatal(errout)
+	}
+	code, _, _ = run("", "provider", "task", "connect", "yaml", "--path", dir)
+	if code == 0 {
+		t.Fatal("directory accepted")
+	}
+	code, out, errout = run("", "task", "list")
+	if code != 0 || !strings.Contains(out, "kept") {
+		t.Fatalf("config changed: %d %q %q", code, out, errout)
+	}
+	code, _, _ = run("", "provider", "task", "connect", "yaml", "--unknown", "value")
+	if code == 0 {
+		t.Fatal("unknown provider option accepted")
+	}
 }

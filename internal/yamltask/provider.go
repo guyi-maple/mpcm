@@ -1,0 +1,208 @@
+// Package yamltask stores tasks in one local YAML file.
+package yamltask
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/gofrs/flock"
+	"gopkg.in/yaml.v3"
+	"mpcm/internal/core"
+)
+
+type Provider struct{ Path string }
+
+var _ core.TaskProvider = Provider{}
+
+type task struct {
+	ID          string   `yaml:"id"`
+	Title       string   `yaml:"title"`
+	Description string   `yaml:"description"`
+	Status      string   `yaml:"status"`
+	Version     string   `yaml:"version"`
+	DesignRefs  []string `yaml:"design_refs,omitempty"`
+}
+type document struct {
+	Next  uint64 `yaml:"next_id"`
+	Tasks []task `yaml:"tasks"`
+}
+
+func asCore(t task) core.Task {
+	return core.Task{ID: t.ID, Title: t.Title, Description: t.Description, Status: t.Status, Version: t.Version, DesignRefs: t.DesignRefs}
+}
+func (p Provider) access(ctx context.Context, write bool, fn func(*document) error) error {
+	if p.Path == "" {
+		return errors.New("task YAML path is required")
+	}
+	if err := os.MkdirAll(filepath.Dir(p.Path), 0700); err != nil {
+		return err
+	}
+	lock := flock.New(p.Path + ".lock")
+	ok, err := lock.TryLockContext(ctx, 10*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("cannot lock task file")
+	}
+	defer lock.Unlock()
+	d := document{Tasks: []task{}}
+	b, err := os.ReadFile(p.Path)
+	if err == nil {
+		decoder := yaml.NewDecoder(bytes.NewReader(b))
+		decoder.KnownFields(true)
+		if err = decoder.Decode(&d); err != nil {
+			return fmt.Errorf("parse task YAML: %w", err)
+		}
+		var extra interface{}
+		if err = decoder.Decode(&extra); err != io.EOF {
+			if err == nil {
+				return errors.New("multiple YAML documents are not supported")
+			}
+			return fmt.Errorf("parse task YAML: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, t := range d.Tasks {
+		if t.ID == "" || seen[t.ID] {
+			return fmt.Errorf("invalid or duplicate task ID %q", t.ID)
+		}
+		seen[t.ID] = true
+		if _, err := strconv.ParseUint(t.Version, 10, 64); err != nil {
+			return fmt.Errorf("task %q has invalid version", t.ID)
+		}
+	}
+	if err = fn(&d); err != nil {
+		return err
+	}
+	if !write {
+		return nil
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	b, err = yaml.Marshal(&d)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(p.Path), ".mpcm-tasks-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if _, err = f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(name, p.Path)
+}
+func (p Provider) List(ctx context.Context) (out []core.Task, err error) {
+	out = []core.Task{}
+	err = p.access(ctx, false, func(d *document) error {
+		for _, t := range d.Tasks {
+			out = append(out, asCore(t))
+		}
+		return nil
+	})
+	return
+}
+func lookup(d *document, id string) (*task, error) {
+	for i := range d.Tasks {
+		if d.Tasks[i].ID == id {
+			return &d.Tasks[i], nil
+		}
+	}
+	return nil, fmt.Errorf("task %q not found", id)
+}
+func (p Provider) Get(ctx context.Context, id string) (out core.Task, err error) {
+	err = p.access(ctx, false, func(d *document) error {
+		t, e := lookup(d, id)
+		if e != nil {
+			return e
+		}
+		out = asCore(*t)
+		return nil
+	})
+	return
+}
+func (p Provider) Create(ctx context.Context, v core.Task) (out core.Task, err error) {
+	err = p.access(ctx, true, func(d *document) error {
+		if v.ID != "" || v.Version != "" || v.Status != "" || v.Title == "" {
+			return errors.New("title required; ID, version and status are assigned by provider")
+		}
+		for {
+			d.Next++
+			if d.Next == 0 {
+				return errors.New("task ID exhausted")
+			}
+			id := strconv.FormatUint(d.Next, 10)
+			if _, e := lookup(d, id); e != nil {
+				t := task{ID: id, Title: v.Title, Description: v.Description, Status: "todo", Version: "1", DesignRefs: v.DesignRefs}
+				d.Tasks = append(d.Tasks, t)
+				out = asCore(t)
+				return nil
+			}
+		}
+	})
+	return
+}
+func bump(t *task) error {
+	n, err := strconv.ParseUint(t.Version, 10, 64)
+	if err != nil || n == ^uint64(0) {
+		return errors.New("task version exhausted or invalid")
+	}
+	t.Version = strconv.FormatUint(n+1, 10)
+	return nil
+}
+func (p Provider) SetDesignRefs(ctx context.Context, id, version string, refs []string) (out core.Task, err error) {
+	err = p.access(ctx, true, func(d *document) error {
+		t, e := lookup(d, id)
+		if e != nil {
+			return e
+		}
+		if t.Version != version {
+			return errors.New("version conflict")
+		}
+		if e = bump(t); e != nil {
+			return e
+		}
+		t.DesignRefs = append([]string(nil), refs...)
+		out = asCore(*t)
+		return nil
+	})
+	return
+}
+func (p Provider) UpdateStatus(ctx context.Context, tr core.Transition) (out core.Task, err error) {
+	err = p.access(ctx, true, func(d *document) error {
+		t, e := lookup(d, tr.TaskID)
+		if e != nil {
+			return e
+		}
+		if t.Version != tr.ExpectedVersion || t.Status != tr.From {
+			return errors.New("version or status conflict")
+		}
+		if !(tr.From == "todo" && tr.To == "doing" || tr.From == "doing" && tr.To == "done") {
+			return errors.New("invalid status transition")
+		}
+		if e = bump(t); e != nil {
+			return e
+		}
+		t.Status = tr.To
+		out = asCore(*t)
+		return nil
+	})
+	return
+}

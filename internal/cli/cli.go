@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -15,8 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"mpcm/internal/core"
-	"mpcm/internal/gitcoordination"
-	"mpcm/internal/testprovider"
+	"mpcm/internal/providerconfig"
 )
 
 const Version = "0.2.0-dev"
@@ -30,23 +31,40 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	root.SetIn(in)
 	root.SetOut(out)
 	root.SetErr(errOut)
-	var testState, gitDir string
-	root.PersistentFlags().StringVar(&gitDir, "git-coordination-dir", "", "shared Git repository for lease records")
-	root.PersistentFlags().StringVar(&gitDir, "git-atomic-dir", "", "deprecated alias for --git-coordination-dir")
-	_ = root.PersistentFlags().MarkDeprecated("git-atomic-dir", "use --git-coordination-dir")
-	root.PersistentFlags().StringVar(&testState, "test-state", "", "test-only state file shared between commands")
 	root.PersistentPreRunE = func(c *cobra.Command, args []string) error {
-		if testState != "" {
-			var err error
-			s, err = testprovider.New(testState)
-			if err != nil {
-				return err
-			}
+		if c.Annotations["provider-connect"] == "true" {
+			return nil
 		}
-		if gitDir != "" {
-			s.Coordination = gitcoordination.Provider{Repo: gitDir}
+		cfg, err := providerconfig.Load()
+		if err != nil {
+			return err
+		}
+		s, err = cfg.Resolve(s)
+		if err != nil {
+			return err
 		}
 		return nil
+	}
+	providers := &cobra.Command{Use: "provider", Short: "Configure providers"}
+	root.AddCommand(providers)
+	for _, kind := range []string{"task", "coordination"} {
+		kind := kind
+		group := &cobra.Command{Use: kind}
+		providers.AddCommand(group)
+		connect := &cobra.Command{Use: "connect NAME [provider options]", DisableFlagParsing: true, Args: cobra.MinimumNArgs(1), Annotations: map[string]string{"provider-connect": "true"}, RunE: func(c *cobra.Command, a []string) error {
+			if a[0] == "--help" || a[0] == "-h" {
+				return c.Help()
+			}
+			if err := providerconfig.Connect(c.Context(), kind, a[0], a[1:], in, out); err != nil {
+				if errors.Is(err, flag.ErrHelp) {
+					return nil
+				}
+				return err
+			}
+			_, err := fmt.Fprintf(out, "%s provider connected: %s\n", kind, a[0])
+			return err
+		}}
+		group.AddCommand(connect)
 	}
 	// 长文本从文件或标准输入读取，短参数由 Shell 直接传递。
 	read := func(path string) (string, error) {
@@ -216,7 +234,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	tr.Flags().StringVar(&from, "from", "", "expected status")
 	tr.Flags().StringVar(&to, "to", "", "new status")
 	task.AddCommand(tr)
-	lease := &cobra.Command{Use: "lease", Short: "Inspect and recover Git lease records"}
+	lease := &cobra.Command{Use: "lease", Short: "Manage task leases"}
 	task.AddCommand(lease)
 	lease.AddCommand(&cobra.Command{Use: "get ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
 		if s.Coordination == nil {

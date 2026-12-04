@@ -1,23 +1,21 @@
 # mpcm
 
-mpcm 提供设计与任务管理 CLI，供开发者和 Agent 使用。Agent 根据设计拆分任务，或根据任务和描述生成设计；CLI 不调用模型。
-
-当前通过 `--test-state` 显式启用测试 provider。测试数据存储在指定的本地文件中，可供多次命令共享；它只用于验证流程。正式 provider 尚未实现。
+mpcm 提供设计与任务管理 CLI，供开发者和 Agent 使用。连接 provider 后，日常命令不需要指定 provider 或存储路径：
 
 ```sh
-printf '总体设计\n' > /tmp/overview.md
-printf '接口详细设计\n' > /tmp/api.md
-mpcm --test-state /tmp/mpcm-test/state.json design put --overview /tmp/overview.md --section api=/tmp/api.md
-printf '完成 API\n' | mpcm --test-state /tmp/mpcm-test/state.json task create --title '实现接口' --description -
-mpcm --test-state /tmp/mpcm-test/state.json task lease claim 1 --owner agent
-# 将输出的 credential 和 fence 分别保存为 LEASE_CREDENTIAL 和 LEASE_FENCE
-mpcm --test-state /tmp/mpcm-test/state.json task refs 1 --version 1 --ref api --credential "$LEASE_CREDENTIAL" --fence "$LEASE_FENCE"
-mpcm --test-state /tmp/mpcm-test/state.json task transition 1 --actor agent --version 2 --from todo --to doing --credential "$LEASE_CREDENTIAL" --fence "$LEASE_FENCE"
-mpcm --test-state /tmp/mpcm-test/state.json task context 1
-mpcm --test-state /tmp/mpcm-test/state.json task transition 1 --actor agent --version 3 --from doing --to done --credential "$LEASE_CREDENTIAL" --fence "$LEASE_FENCE"
-mpcm --test-state /tmp/mpcm-test/state.json task lease release 1 --owner agent --credential "$LEASE_CREDENTIAL" --fence "$LEASE_FENCE"
+git init --bare /tmp/mpcm-coordination.git
+mpcm provider task connect yaml --path /tmp/mpcm-tasks.yaml
+mpcm provider coordination connect git --path /tmp/mpcm-coordination.git
+mpcm task create --title '实现接口'
+mpcm task list
+mpcm task lease claim 1 --owner agent
+# 使用返回的 credential 和 fence 执行 task transition；完成后执行 task lease release
 ```
 
-命令通过参数和普通文本文件接收输入，`-` 表示标准输入；结果写入标准输出，错误写入标准错误并返回非零状态。`task list` 每行输出 ID、状态、版本及引号转义的标题，以制表符分隔；其他输出为可读文本。查看 `mpcm --help` 和子命令帮助获取参数。
+连接命令将 provider 名称后的选项交给该 provider 处理；省略 `--path` 时，当前的 YAML 和 Git provider 会提示输入路径。验证成功后才保存配置。
 
-构建及测试：`go build ./cmd/mpcm`，`go test ./...`。具体契约见[技术方案](doc/architecture.md)，Agent 工作流见 [Skill](skills/mpcm/SKILL.md)。
+连接配置保存在当前目录的 `.mpcm/providers.yaml`，跨命令生效；重新运行 connect 可切换对应 provider。路径在连接时转成绝对路径。也可设置 `MPCM_CONFIG` 指定配置文件位置。Git 协调仓库须事先创建，所有协作的 CLI 须使用同一个仓库。
+
+YAML 任务文件首次创建任务时生成，整体重写时不保留手工注释。设计引用操作还需要 DesignStore，目前没有可通过 CLI 连接的正式实现。任务状态更新需要有效租约；异常恢复前应确认在途请求已结束并核对任务状态。
+
+命令通过参数和普通文本文件接收输入，`-` 表示标准输入；结果写入标准输出，错误写入标准错误并返回非零状态。查看 `mpcm --help` 和子命令帮助获取参数。构建及测试：`go build ./cmd/mpcm`，`go test ./...`。具体契约见[技术方案](doc/architecture.md)。
