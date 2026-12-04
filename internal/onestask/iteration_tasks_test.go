@@ -16,6 +16,7 @@ type workflowClient struct {
 	created   []map[string]any
 	failQuery bool
 	tooMany   bool
+	reviewing bool
 }
 
 func (f *workflowClient) Call(_ context.Context, name string, args any, out any) error {
@@ -64,7 +65,18 @@ func (f *workflowClient) Call(_ context.Context, name string, args any, out any)
 		if id == "new" && len(f.created) > 0 {
 			issueType, _ = f.created[len(f.created)-1]["issueTypeID"].(string)
 		}
-		data = map[string]any{"result": "SUCCESS", "data": map[string]any{"id": id, "title": title, "descriptionText": description, "parent": map[string]string{"id": parent}, "sprint": map[string]string{"id": "sprint"}, "project": map[string]string{"id": "project"}, "issueType": map[string]string{"id": issueType}, "status": map[string]string{"id": "todo", "category": "to_do"}, "serverUpdateStamp": 1}}
+		status := "todo"
+		if id == "req1" && f.reviewing {
+			status = "review"
+		}
+		data = map[string]any{"result": "SUCCESS", "data": map[string]any{"id": id, "title": title, "descriptionText": description, "parent": map[string]string{"id": parent}, "sprint": map[string]string{"id": "sprint"}, "project": map[string]string{"id": "project"}, "issueType": map[string]string{"id": issueType}, "status": map[string]string{"id": status, "category": "to_do"}, "serverUpdateStamp": 1}}
+	case "get_issue_status":
+		data = map[string]any{"data": []map[string]string{{"uuid": "review", "name": "方案设计中"}}}
+	case "get_issue_executable_workflows":
+		data = map[string]any{"data": []map[string]string{{"id": "wf", "start": "todo", "end": "review"}}}
+	case "execute_issue_workflow":
+		f.reviewing = true
+		data = map[string]any{"result": "SUCCESS"}
 	case "create_new_issue":
 		f.created = append(f.created, a)
 		data = map[string]any{"result": "SUCCESS", "data": map[string]string{"id": "new"}}
@@ -176,5 +188,20 @@ func TestIterationQueryPaginationAndRepeatedCursor(t *testing.T) {
 	p.Client = f
 	if _, err = p.issueIDsInIteration(context.Background(), "sprint", "type"); err == nil {
 		t.Fatal("repeated cursor accepted")
+	}
+}
+
+func TestApproveRequirementsReportsPartialFailure(t *testing.T) {
+	for _, jsonMode := range []bool{false, true} {
+		f := &workflowClient{}
+		var out bytes.Buffer
+		ctx := output.WithJSON(context.Background(), jsonMode)
+		err := commandWithInput(ctx, []string{"requirement", "approve", "--iteration", "sprint"}, map[string]string{"project": "project"}, strings.NewReader(""), &out, f)
+		if err == nil || !strings.Contains(err.Error(), "1 of 1") || !strings.Contains(out.String(), "req1") || !strings.Contains(out.String(), "failed") {
+			t.Fatalf("json=%v output=%q error=%v", jsonMode, out.String(), err)
+		}
+		if jsonMode && !json.Valid(out.Bytes()) {
+			t.Fatal(out.String())
+		}
 	}
 }

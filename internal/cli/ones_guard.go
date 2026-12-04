@@ -23,7 +23,7 @@ func guardONESCreate(ctx context.Context, cfg providerconfig.Config, base core.S
 		}
 	}
 	if strings.TrimSpace(iteration) == "" {
-		return fmt.Errorf("task create requires --iteration ID")
+		return fmt.Errorf("ONES write requires --iteration ID")
 	}
 	svc, err := cfg.Resolve(base)
 	if err != nil {

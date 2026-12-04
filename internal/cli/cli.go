@@ -150,13 +150,13 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			if kind == "task" && len(args) > 0 && args[0] == "ones" {
 				sub := args[1:]
 				if len(sub) == 0 || (len(sub) == 1 && (sub[0] == "--help" || sub[0] == "-h")) {
-					_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones COMMAND [options]\n\nONES commands:\n  info             Show ONES configuration\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  requirement list List iteration requirements\n  task create      Create subtask under requirement\n  status list      List project status IDs\n  status mappings  Show configured status mappings\n\nOptions:\n      --formt-json  Output JSON instead of terminal text")
+					_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones COMMAND [options]\n\nONES commands:\n  info             Show ONES configuration\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  requirement list List iteration requirements\n  requirement approve Approve all iteration requirements\n  task create      Create subtask under requirement\n  status list      List project status IDs\n  status mappings  Show configured status mappings\n\nOptions:\n      --formt-json  Output JSON instead of terminal text")
 					return err
 				}
 				if providerHelp(out, kind, args) {
 					return nil
 				}
-				if len(sub) >= 2 && sub[0] == "task" && sub[1] == "create" {
+				if len(sub) >= 2 && ((sub[0] == "task" && sub[1] == "create") || (sub[0] == "requirement" && sub[1] == "approve")) {
 					cfg, err := providerconfig.Load()
 					if err != nil {
 						return err
@@ -743,6 +743,15 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 						if err = carriers.PutIterationCarrier(c.Context(), iterationID, s.TaskNamespace, carrier); err != nil {
 							return fmt.Errorf("ONES carrier requirement %q was created but could not be saved; reconcile before retrying: %w", carrier, err)
 						}
+						if status, ok := s.Tasks.(core.RequirementStatusProvider); ok {
+							if err = status.ApproveCarrierRequirement(c.Context(), carrier); err != nil {
+								return fmt.Errorf("carrier requirement %q saved but approval failed; reconcile its status before retrying: %w", carrier, err)
+							}
+						}
+					} else if status, ok := s.Tasks.(core.RequirementStatusProvider); ok {
+						if err = status.CheckCarrierRequirement(c.Context(), carrier); err != nil {
+							return core.NotApplied(err)
+						}
 					}
 					actualParent = carrier
 				}
@@ -878,6 +887,11 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if err := s.EnsureTaskMutable(c.Context(), a[0]); err != nil {
 			return core.NotApplied(err)
 		}
+		if status, ok := s.Tasks.(core.RequirementStatusProvider); ok {
+			if _, err := status.CheckClaimRequirement(c.Context(), a[0]); err != nil {
+				return core.NotApplied(err)
+			}
+		}
 		var b [32]byte
 		if _, err := rand.Read(b[:]); err != nil {
 			return core.NotApplied(err)
@@ -889,6 +903,12 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 				return core.NotApplied(err)
 			}
 			return err
+		}
+		if status, ok := s.Tasks.(core.RequirementStatusProvider); ok {
+			if err := status.AfterClaimRequirement(c.Context(), a[0]); err != nil {
+				writeErr := output.Write(out, jsonMode, map[string]any{"credential": secret, "fence": r.Generation, "expires_at": r.ExpiresAt})
+				return errors.Join(fmt.Errorf("lease acquired but requirement status update failed; retain credential and reconcile: %w", err), writeErr)
+			}
 		}
 		return core.NotApplied(output.Write(out, jsonMode, map[string]any{"credential": secret, "fence": r.Generation, "expires_at": r.ExpiresAt}))
 	}}

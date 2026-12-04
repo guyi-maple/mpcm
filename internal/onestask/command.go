@@ -24,7 +24,7 @@ func command(ctx context.Context, args []string, settings map[string]string, out
 }
 func commandWithInput(ctx context.Context, args []string, settings map[string]string, in io.Reader, out io.Writer, client Client) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		_, err := fmt.Fprintln(out, "ONES task provider commands:\n  info             Show configured project and work item type\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  requirement list List iteration requirements\n  task create      Create a subtask under a requirement\n  status list      List ONES project status IDs\n  status mappings  Show configured status mappings\n  --help           Show this help")
+		_, err := fmt.Fprintln(out, "ONES task provider commands:\n  info             Show configured project and work item type\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  requirement list List iteration requirements\n  requirement approve Approve all iteration requirements\n  task create      Create a subtask under a requirement\n  status list      List ONES project status IDs\n  status mappings  Show configured status mappings\n  --help           Show this help")
 		return err
 	}
 	switch args[0] {
@@ -39,10 +39,10 @@ func commandWithInput(ctx context.Context, args []string, settings map[string]st
 		return output.Write(out, output.JSON(ctx), map[string]string{"url": settings["url"], "project": settings["project"], "issue_type": settings["issue_type"]})
 	case "requirement":
 		if len(args) == 1 || args[1] == "--help" || args[1] == "-h" {
-			_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones requirement list --iteration ID\n\nList requirement titles and descriptions for an ONES iteration.")
+			_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones requirement list|approve --iteration ID\n\nList requirements or approve all requirements in an iteration.")
 			return err
 		}
-		if args[1] != "list" {
+		if args[1] != "list" && args[1] != "approve" {
 			return fmt.Errorf("unknown requirement command %q", args[1])
 		}
 		fs := flag.NewFlagSet("requirement list", flag.ContinueOnError)
@@ -62,7 +62,31 @@ func commandWithInput(ctx context.Context, args []string, settings map[string]st
 		if err != nil {
 			return err
 		}
-		return output.Write(out, output.JSON(ctx), requirements)
+		if args[1] == "list" {
+			return output.Write(out, output.JSON(ctx), requirements)
+		}
+		type result struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+			Error  string `json:"error,omitempty"`
+		}
+		results := make([]result, 0, len(requirements))
+		failed := 0
+		for _, req := range requirements {
+			if err := p.setRequirementStatus(ctx, req.ID, "方案评审通过"); err != nil {
+				failed++
+				results = append(results, result{ID: req.ID, Status: "failed", Error: err.Error()})
+			} else {
+				results = append(results, result{ID: req.ID, Status: "approved"})
+			}
+		}
+		if err := output.Write(out, output.JSON(ctx), results); err != nil {
+			return err
+		}
+		if failed > 0 {
+			return fmt.Errorf("%d of %d requirements failed; review results and reconcile before retrying", failed, len(results))
+		}
+		return nil
 	case "task":
 		if len(args) == 1 || args[1] == "--help" || args[1] == "-h" {
 			_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones task create --iteration ID --requirement ID --title TEXT [--description TEXT | --description-file FILE]")
@@ -139,9 +163,16 @@ func commandWithInput(ctx context.Context, args []string, settings map[string]st
 		if !found {
 			return core.NotApplied(fmt.Errorf("requirement %q not found in ONES iteration %q", *requirement, *iteration))
 		}
+		// 在创建子任务前发现项目缺少目标状态，避免制造可预见的部分成功。
+		if _, err := p.requirementStatusID(ctx, "方案设计中"); err != nil {
+			return core.NotApplied(err)
+		}
 		task, err := p.CreateInIteration(ctx, core.Task{Title: *title, Description: *description, ParentID: *requirement}, core.ProviderIteration{ID: *iteration})
 		if err != nil {
 			return err
+		}
+		if err := p.setRequirementStatus(ctx, *requirement, "方案设计中"); err != nil {
+			return fmt.Errorf("ONES task %q created, but requirement %q status update failed; reconcile before retrying: %w", task.ID, *requirement, err)
 		}
 		return output.Write(out, output.JSON(ctx), task)
 	case "status":

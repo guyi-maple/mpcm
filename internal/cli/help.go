@@ -53,7 +53,7 @@ func providerCompletion(kind string) func(*cobra.Command, []string, string) ([]s
 				case "iteration":
 					candidates = []string{"list", "search"}
 				case "requirement":
-					candidates = []string{"list"}
+					candidates = []string{"list", "approve"}
 				case "task":
 					candidates = []string{"create"}
 				case "status":
@@ -68,7 +68,7 @@ func providerCompletion(kind string) func(*cobra.Command, []string, string) ([]s
 			} else if strings.HasPrefix(word, "-") {
 				switch sub[0] {
 				case "requirement":
-					candidates = []string{"--iteration", "--help"}
+					candidates = []string{"--iteration", "--formt-json", "--help"}
 				case "task":
 					candidates = []string{"--iteration", "--requirement", "--title", "--description", "--description-file", "--help"}
 				case "iteration":
@@ -125,7 +125,7 @@ func applyCommandHelp(root *cobra.Command) {
 		"task transition":            "Change status under an active lease. Supply --credential, --fence, --version, --actor, --from and --to; use unified status values todo, doing and done; the provider maps them to its own statuses. Example: mpcm task transition TASK-1 --credential SECRET --fence 1 --version VERSION --actor USER --from todo --to doing",
 		"task lease":                 "Acquire, inspect, renew, release or recover task leases. Claim returns a secret credential and fence; retain both for writes.",
 		"task lease get":             "Print the lease record. Example: mpcm task lease get TASK-1",
-		"task lease claim":           "Acquire a lease for a task in the selected active iteration. Supply --owner; --ttl defaults to 1m. Returns credential, fence and expiry. Example: mpcm task lease claim TASK-1 --owner USER --ttl 5m",
+		"task lease claim":           "Acquire a lease for a task in the selected active iteration. ONES requires its parent requirement to be 方案评审通过 or 研发中; after acquisition it moves 方案评审通过 to 研发中. If this update fails, the credential is still printed for recovery. Supply --owner; --ttl defaults to 1m. Returns credential, fence and expiry. Example: mpcm task lease claim TASK-1 --owner USER --ttl 5m",
 		"task lease renew":           "Renew using --owner, --credential and --fence from the current lease; --ttl defaults to 1m. Example: mpcm task lease renew TASK-1 --owner USER --credential SECRET --fence 1 --ttl 5m",
 		"task lease release":         "Release using --owner, --credential and --fence from the current lease. Example: mpcm task lease release TASK-1 --owner USER --credential SECRET --fence 1",
 		"task lease recover":         "Start recovery for an expired session. Supply --session, --actor, --reason and --confirm-stopped after checking the previous agent has stopped. Example: mpcm task lease recover TASK-1 --session SESSION --actor USER --reason REASON --confirm-stopped",
@@ -205,11 +205,15 @@ func providerHelp(out io.Writer, kind string, args []string) bool {
 		}
 	case "requirement":
 		if kind == "task" {
-			help = "Commands: list --iteration ID (list ONES iteration requirements)."
+			help = "Commands: list --iteration ID (list requirements); approve --iteration ID (approve all iteration requirements)."
 		}
 	case "requirement list":
 		if kind == "task" {
 			help = "List all requirement IDs, titles and descriptions in an ONES iteration.\n\nOptions:\n      --iteration ID  ONES iteration ID (required)\n\nExample:\n  mpcm provider task ones requirement list --iteration SPRINT_ID"
+		}
+	case "requirement approve":
+		if kind == "task" {
+			help = "Set all requirements in an ONES iteration to 方案评审通过. The iteration must be bound to an active local iteration. Results are reported per requirement; failures may leave partial changes and require reconciliation.\n\nOptions:\n      --iteration ID  ONES iteration ID (required)\n      --formt-json    Output JSON\n\nExample:\n  mpcm provider task ones requirement approve --iteration SPRINT_ID"
 		}
 	case "task":
 		if kind == "task" {
@@ -217,7 +221,7 @@ func providerHelp(out io.Writer, kind string, args []string) bool {
 		}
 	case "task create":
 		if kind == "task" {
-			help = "Create an ONES subtask under an existing requirement in the specified ONES iteration. The ONES iteration must be bound to an active local iteration; the requirement must belong to that project and iteration. This command writes to ONES under the iteration lock; run mpcm task sync to import tasks into the CLI.\n\nOptions:\n      --iteration ID          ONES iteration ID (required)\n      --requirement ID        Parent requirement ID (required)\n      --title TEXT            Task title (required)\n      --description TEXT     Task description\n      --description-file FILE Description file, or - for stdin; exclusive with --description\n\nExample:\n  mpcm provider task ones task create --iteration SPRINT_ID --requirement REQ_ID --title 'Implement API'"
+			help = "Create an ONES subtask under an existing requirement in the specified ONES iteration. The ONES iteration must be bound to an active local iteration; the requirement must belong to that project and iteration. This command writes to ONES under the iteration lock and moves the requirement to 方案设计中; on failure the created task ID is reported for reconciliation. Run mpcm task sync to import tasks into the CLI.\n\nOptions:\n      --iteration ID          ONES iteration ID (required)\n      --requirement ID        Parent requirement ID (required)\n      --title TEXT            Task title (required)\n      --description TEXT     Task description\n      --description-file FILE Description file, or - for stdin; exclusive with --description\n\nExample:\n  mpcm provider task ones task create --iteration SPRINT_ID --requirement REQ_ID --title 'Implement API'"
 		}
 	case "status":
 		if kind == "task" {
