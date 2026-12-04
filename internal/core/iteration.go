@@ -264,3 +264,22 @@ type IterationBindingStore interface {
 	BindProviderIteration(context.Context, string, string, ProviderIteration) error
 	GetProviderIteration(context.Context, string, string) (ProviderIteration, bool, error)
 }
+
+// IterationTaskSyncProvider 提供后端指定迭代中的完整任务集合。
+type IterationTaskSyncProvider interface {
+	ListInIteration(context.Context, ProviderIteration) ([]Task, error)
+}
+
+// IterationCarrierProvider 创建自动承载任务的后端需求。
+type IterationCarrierProvider interface {
+	CreateCarrierRequirement(context.Context, ProviderIteration, string) (string, error)
+}
+
+// IterationCarrierStore 按迭代和后端命名空间持久化承载需求。
+type IterationCarrierStore interface {
+	GetIterationCarrier(context.Context, string, string) (string, bool, error)
+	PutIterationCarrier(context.Context, string, string, string) error
+}
+
+// TaskProviderValidator 在任何创建操作之前校验后端任务类型配置。
+type TaskProviderValidator interface{ ValidateTaskType(context.Context) error }

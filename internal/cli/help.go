@@ -47,11 +47,15 @@ func providerCompletion(kind string) func(*cobra.Command, []string, string) ([]s
 		} else if kind == "task" && args[0] == "ones" {
 			sub := args[1:]
 			if len(sub) == 0 {
-				candidates = []string{"info", "project", "issue-type", "status", "iteration"}
+				candidates = []string{"info", "project", "issue-type", "status", "iteration", "requirement", "task"}
 			} else if len(sub) == 1 {
 				switch sub[0] {
 				case "iteration":
 					candidates = []string{"list", "search"}
+				case "requirement":
+					candidates = []string{"list"}
+				case "task":
+					candidates = []string{"create"}
 				case "status":
 					candidates = []string{"list", "mappings"}
 				case "project":
@@ -59,8 +63,14 @@ func providerCompletion(kind string) func(*cobra.Command, []string, string) ([]s
 				case "issue-type":
 					candidates = []string{"list"}
 				}
+			} else if len(sub) > 2 && sub[0] == "task" && sub[len(sub)-1] == "--description-file" && !strings.HasPrefix(word, "-") {
+				return nil, cobra.ShellCompDirectiveDefault
 			} else if strings.HasPrefix(word, "-") {
 				switch sub[0] {
+				case "requirement":
+					candidates = []string{"--iteration", "--help"}
+				case "task":
+					candidates = []string{"--iteration", "--requirement", "--title", "--description", "--description-file", "--help"}
 				case "iteration":
 					candidates = []string{"--project", "--formt-json", "--help"}
 					if sub[1] == "search" {
@@ -104,12 +114,13 @@ func applyCommandHelp(root *cobra.Command) {
 		"design get":                 "Print the overview and sections of the selected iteration's design. Example: mpcm design get",
 		"design put":                 "Replace the entire design for the selected iteration. Requires --overview FILE; repeat --section ID=FILE for sections. A single FILE may be - for stdin. Requires coordination and an active iteration. Example: mpcm design put --overview overview.txt --section api=api.txt",
 		"task":                       "Manage tasks and their leases. Use --iteration or select a current iteration.",
+		"task sync":                  "Import all configured task-type work items from the bound ONES iteration into the current iteration. Existing associations are retained; repeat safely. Requires coordination and an iteration binding. Example: mpcm task sync",
 		"task list":                  "List task ID, status, version and title. With a selected iteration, lists its members only. Example: mpcm task list",
 		"task get":                   "Print the task identified by ID, including its parent when present. Example: mpcm task get TASK-1",
 		"task children":              "List direct children of ID in the selected iteration. Example: mpcm task children TASK-1",
 		"task tree":                  "Show the task hierarchy for the selected iteration. Optionally pass ID to show its descendants. Example: mpcm task tree TASK-1",
 		"task context":               "Print the task, design overview and referenced sections. Example: mpcm task context TASK-1",
-		"task create":                "Create a task in the selected iteration; --parent ID creates a child of an existing task in the same iteration. ONES may enforce its own issue hierarchy rules. ONES requires a provider iteration binding (iteration bind). Requires --title and coordination; --description supplies text, while --description-file reads a file or - for stdin. These options are mutually exclusive. If association fails, the created ID is reported for recovery. Example: mpcm task create --title 'Implement API' --description 'API details'",
+		"task create":                "Create a task in the selected iteration; --parent ID creates a child of an existing task in the same iteration. ONES may enforce its own issue hierarchy rules. ONES requires a provider iteration binding (iteration bind) and automatically creates or reuses a carrier requirement for top-level tasks. Requires --title and coordination; --description supplies text, while --description-file reads a file or - for stdin. These options are mutually exclusive. If association fails, the created ID is reported for recovery. Example: mpcm task create --title 'Implement API' --description 'API details'",
 		"task refs":                  "Replace all design section references for ID. Requires a selected iteration, --version, --credential and --fence from a lease. Repeat --ref; no --ref clears references. Example: mpcm task refs TASK-1 --version VERSION --credential SECRET --fence 1 --ref api",
 		"task transition":            "Change status under an active lease. Supply --credential, --fence, --version, --actor, --from and --to; use unified status values todo, doing and done; the provider maps them to its own statuses. Example: mpcm task transition TASK-1 --credential SECRET --fence 1 --version VERSION --actor USER --from todo --to doing",
 		"task lease":                 "Acquire, inspect, renew, release or recover task leases. Claim returns a secret credential and fence; retain both for writes.",
@@ -192,6 +203,22 @@ func providerHelp(out io.Writer, kind string, args []string) bool {
 		if kind == "task" {
 			help = "Search iterations in the connected ONES project by name keyword.\n\nOptions:\n      --name NAME   Iteration name keyword (required)\n      --project ID  Override the connected project ID\n      --formt-json  Output JSON instead of a table\n  -h, --help        Show this help\n\nResults contain at most 50 iterations; use --formt-json for JSON.\n\nExample:\n  mpcm provider task ones iteration search --name Sprint"
 		}
+	case "requirement":
+		if kind == "task" {
+			help = "Commands: list --iteration ID (list ONES iteration requirements)."
+		}
+	case "requirement list":
+		if kind == "task" {
+			help = "List all requirement IDs, titles and descriptions in an ONES iteration.\n\nOptions:\n      --iteration ID  ONES iteration ID (required)\n\nExample:\n  mpcm provider task ones requirement list --iteration SPRINT_ID"
+		}
+	case "task":
+		if kind == "task" {
+			help = "Commands: create (create an ONES subtask under a requirement)."
+		}
+	case "task create":
+		if kind == "task" {
+			help = "Create an ONES subtask under an existing requirement in the specified ONES iteration. The ONES iteration must be bound to an active local iteration; the requirement must belong to that project and iteration. This command writes to ONES under the iteration lock; run mpcm task sync to import tasks into the CLI.\n\nOptions:\n      --iteration ID          ONES iteration ID (required)\n      --requirement ID        Parent requirement ID (required)\n      --title TEXT            Task title (required)\n      --description TEXT     Task description\n      --description-file FILE Description file, or - for stdin; exclusive with --description\n\nExample:\n  mpcm provider task ones task create --iteration SPRINT_ID --requirement REQ_ID --title 'Implement API'"
+		}
 	case "status":
 		if kind == "task" {
 			help = "Commands: list (show ONES project status IDs); mappings (show configured ID mappings)."
@@ -272,8 +299,8 @@ Usage:
 Options:
       --project ID          ONES project ID
       --project-name NAME   Exact ONES project name (alternative to --project)
-      --issue-type ID       ONES work item type ID
-      --issue-type-name NAME Exact type name (alternative to --issue-type)
+      --issue-type ID       ONES subtask work item type ID (子任务)
+      --issue-type-name NAME Exact type name: 子任务 (alternative to --issue-type)
       --token-file FILE     Token file, accessible only by its owner (required)
       --url URL             HTTPS MCP endpoint (default: https://mcp.ones.cn/mcp)
       --status-map ID=STATE Map a status ID to todo, doing, or done; repeatable
@@ -297,7 +324,7 @@ Configuration:
   The token file path is saved as an absolute path; its contents are not saved.
 
 Examples:
-  mpcm provider task connect ones --project-name MPCM --issue-type-name 需求 \
+  mpcm provider task connect ones --project-name MPCM --issue-type-name 子任务 \
     --token-file /path/to/token
   mpcm provider task connect ones --project PROJECT_ID --issue-type TYPE_ID \
     --token-file /path/to/token

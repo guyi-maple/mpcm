@@ -82,6 +82,8 @@ type captureCreateClient struct {
 func (f *captureCreateClient) Call(_ context.Context, name string, args any, out any) error {
 	var data any
 	switch name {
+	case "get_issue_types":
+		data = map[string]any{"issueTypes": []map[string]string{{"id": "type", "name": "子任务"}}, "pageInfo": map[string]any{"hasNextPage": false}}
 	case "create_new_issue":
 		f.args = args.(map[string]any)
 		data = map[string]any{"result": "SUCCESS", "data": map[string]string{"id": "id"}}
@@ -90,7 +92,7 @@ func (f *captureCreateClient) Call(_ context.Context, name string, args any, out
 		if !f.ignoreParent && f.args != nil {
 			parent, _ = f.args["parentID"].(string)
 		}
-		data = map[string]any{"result": "SUCCESS", "data": map[string]any{"id": "id", "title": "task", "parent": map[string]string{"id": parent}, "status": map[string]string{"id": "todo"}, "serverUpdateStamp": 1}}
+		data = map[string]any{"result": "SUCCESS", "data": map[string]any{"id": "id", "title": "task", "parent": map[string]string{"id": parent}, "sprint": map[string]string{"id": "sprint"}, "issueType": map[string]string{"id": "type"}, "status": map[string]string{"id": "todo"}, "serverUpdateStamp": 1}}
 	default:
 		return errors.New("unexpected tool")
 	}

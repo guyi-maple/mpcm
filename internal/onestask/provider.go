@@ -25,12 +25,22 @@ type Provider struct {
 var _ core.TaskProvider = Provider{}
 
 type detail struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Parent      struct {
+	ID              string `json:"id"`
+	Title           string `json:"title"`
+	Description     string `json:"description"`
+	DescriptionText string `json:"descriptionText"`
+	Parent          struct {
 		ID string `json:"id"`
 	} `json:"parent"`
+	Sprint struct {
+		ID string `json:"id"`
+	} `json:"sprint"`
+	Project struct {
+		ID string `json:"id"`
+	} `json:"project"`
+	IssueType struct {
+		ID string `json:"id"`
+	} `json:"issueType"`
 	Status struct {
 		ID       string `json:"id"`
 		Name     string `json:"name"`
@@ -64,11 +74,18 @@ func (p Provider) Get(ctx context.Context, id string) (core.Task, error) {
 	if r.Data.ID != id || r.Data.ServerUpdateStamp == "" {
 		return core.Task{}, errors.New("ONES returned incomplete task or version")
 	}
+	if p.IssueTypeID != "" && r.Data.IssueType.ID != p.IssueTypeID {
+		return core.Task{}, fmt.Errorf("ONES work item %q is not configured task type %q", id, p.IssueTypeID)
+	}
 	status, err := p.mapStatus(r.Data.Status.ID, r.Data.Status.Category)
 	if err != nil {
 		return core.Task{}, err
 	}
-	return core.Task{ID: r.Data.ID, ParentID: r.Data.Parent.ID, Title: r.Data.Title, Description: r.Data.Description, Status: status, ProviderStatus: r.Data.Status.ID, Version: r.Data.ServerUpdateStamp.String()}, nil
+	description := r.Data.Description
+	if description == "" {
+		description = r.Data.DescriptionText
+	}
+	return core.Task{ID: r.Data.ID, ParentID: r.Data.Parent.ID, ProviderIterationID: r.Data.Sprint.ID, Title: r.Data.Title, Description: description, Status: status, ProviderStatus: r.Data.Status.ID, Version: r.Data.ServerUpdateStamp.String()}, nil
 }
 
 // 显式映射优先；ONES 自带的状态分类可作为读取状态的默认映射。
@@ -90,10 +107,13 @@ func (p Provider) mapStatus(id, category string) (string, error) {
 	return "", fmt.Errorf("unmapped ONES status %q (category %q); reconnect with --status-map %s=todo|doing|done", id, category, id)
 }
 func (p Provider) List(ctx context.Context) ([]core.Task, error) {
-	if p.Client == nil || p.ProjectID == "" {
-		return nil, errors.New("ONES client and project ID required")
+	if p.Client == nil || p.ProjectID == "" || p.IssueTypeID == "" {
+		return nil, errors.New("ONES client, project and task type required")
 	}
-	if strings.ContainsAny(p.ProjectID, "'\\") {
+	if err := p.ValidateTaskType(ctx); err != nil {
+		return nil, err
+	}
+	if strings.ContainsAny(p.ProjectID, "'\\") || strings.ContainsAny(p.IssueTypeID, "'\\") {
 		return nil, errors.New("invalid ONES project ID")
 	}
 	if err := p.Client.Call(ctx, "get_onesql_grammar_help", map[string]any{}, nil); err != nil {
@@ -123,7 +143,7 @@ func (p Provider) List(ctx context.Context) ([]core.Task, error) {
 		if strings.ContainsAny(cursor, "'\\") {
 			return nil, errors.New("invalid ONES cursor")
 		}
-		q := fmt.Sprintf("SELECT uuid, field001 FROM issue WHERE v$cursor > '%s' AND field006 = '%s' LIMIT 1000, 50", cursor, p.ProjectID)
+		q := fmt.Sprintf("SELECT uuid, field001 FROM issue WHERE v$cursor > '%s' AND field006 = '%s' AND field007 = '%s' LIMIT 1000, 50", cursor, p.ProjectID, p.IssueTypeID)
 		if err := p.Client.Call(ctx, "query_issues_by_onesql", map[string]any{"query": q}, &r); err != nil {
 			return nil, err
 		}
@@ -160,6 +180,9 @@ func (p Provider) CreateInIteration(ctx context.Context, t core.Task, iteration 
 	if t.ID != "" || t.Version != "" || t.Status != "" {
 		return core.Task{}, errors.New("task ID, status and version are assigned by ONES")
 	}
+	if err := p.ValidateTaskType(ctx); err != nil {
+		return core.Task{}, core.NotApplied(err)
+	}
 	args := map[string]any{"projectID": p.ProjectID, "issueTypeID": p.IssueTypeID, "title": t.Title}
 	if t.ParentID != "" {
 		args["parentID"] = t.ParentID
@@ -188,6 +211,9 @@ func (p Provider) CreateInIteration(ctx context.Context, t core.Task, iteration 
 	created, err := p.Get(ctx, r.Data.ID)
 	if err != nil {
 		return core.Task{}, fmt.Errorf("ONES task %q created, but reading its status failed; reconcile before retrying: %w", r.Data.ID, err)
+	}
+	if created.ProviderIterationID != iteration.ID {
+		return core.Task{}, fmt.Errorf("ONES task %q created but iteration is %q instead of %q; reconcile before retrying", r.Data.ID, created.ProviderIterationID, iteration.ID)
 	}
 	if created.ParentID != t.ParentID {
 		return core.Task{}, fmt.Errorf("ONES task %q created but parent is %q instead of %q; reconcile before retrying", r.Data.ID, created.ParentID, t.ParentID)

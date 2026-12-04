@@ -101,7 +101,7 @@ func (p Provider) AddIterationTask(ctx context.Context, iteration, namespace, id
 		return core.NotApplied(err)
 	}
 	_, err := p.memberships(ctx, &membership{Namespace: namespace, TaskID: id, IterationID: iteration})
-	return core.NotApplied(err)
+	return err
 }
 func (p Provider) ListIterationTasks(ctx context.Context, iteration, namespace string) ([]string, error) {
 	if _, err := p.IterationDesignStore(ctx, iteration); err != nil {

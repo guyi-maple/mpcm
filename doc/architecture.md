@@ -16,4 +16,8 @@ Git 协调实现使用共享仓库中每任务一个 ref，并用 `git update-re
 
 `task lease claim ID --owner NAME` 输出凭证和 fencing token，妥善保存凭证。`task refs` 和 `task transition` 需要 `--credential` 和 `--fence`。`task lease renew` 续期，`task lease release` 在确认任务操作结束后释放。`task lease get` 查看状态；`task lease recover` 在用户确认原 Agent 停止后启动恢复，`task lease finish-recovery --confirm-reconciled` 在人工核实旧请求已经终止且任务状态已核对后开放重新领取。
 
-通过 `provider task connect yaml --path PATH` 和 `provider coordination connect git --path PATH` 保存项目配置，后续 CLI 命令使用统一的 TaskProvider 和 CoordinationProvider 接口。配置默认存放在当前目录的 `.mpcm/providers.yaml`，可用 `MPCM_CONFIG` 指定其他文件。YAML Task Provider 使用文件级锁与临时文件替换；状态流转为 `todo → doing → done`。Git 协调仓库需事先创建。通过 `provider storage connect file --path PATH` 可指定本地 Storage Provider 的目录；若未显式配置，默认使用配置文件所在目录。`file` 实现分别保存 `design.yaml` 与 `designrefs.yaml`。多机器使用时须让这些文件位于相同的共享存储；Git 协调记录不会同步它们。
+通过 `provider task connect yaml --path PATH` 和 `provider coordination connect git --path PATH` 保存项目配置，后续 CLI 命令使用统一的 TaskProvider 和 CoordinationProvider 接口。配置默认存放在当前目录的 `.mpcm/providers.yaml`，可用 `MPCM_CONFIG` 指定其他文件。YAML Task Provider 使用文件级锁与临时文件替换；状态流转为 `todo → doing → done`。Git Coordination Provider 默认使用当前项目仓库；指定 `--path` 时使用相应 Git 仓库。通过 `provider storage connect file --path PATH` 可指定本地 Storage Provider 的目录；若未显式配置，默认使用配置文件所在目录。`file` 实现分别保存 `design.yaml` 与 `designrefs.yaml`。多机器使用时须让这些文件位于相同的共享存储；Git 协调记录不会同步它们。
+
+## ONES 需求与任务同步
+
+ONES Task Provider 仅管理“子任务”类型。CLI 顶层任务在绑定迭代下自动创建并复用一个承载需求；承载需求 ID 按本地迭代和任务命名空间持久保存。已有需求可通过 ONES 专属命令按远端迭代查询，再按需求 ID 创建子任务；专属创建使用对应本地迭代锁，并检查归档阶段。`task sync` 通过 Provider 的迭代查询接口获取完整任务集合后，以相同的迭代锁逐项添加成员；重复同步不会重复记录，不删除本地成员。远端创建结果未知时保留协调锁并要求核对，避免重复创建。ONESQL 查询超过 1000 条拒绝返回不完整结果。

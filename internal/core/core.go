@@ -24,14 +24,15 @@ const (
 func ValidTaskStatus(s string) bool { return s == StatusTodo || s == StatusDoing || s == StatusDone }
 
 type Task struct {
-	ID             string     `json:"id"`
-	ParentID       string     `json:"parentId,omitempty"`
-	Title          string     `json:"title"`
-	Description    string     `json:"description"`
-	Status         TaskStatus `json:"status"`
-	ProviderStatus string     `json:"providerStatus,omitempty"`
-	Version        string     `json:"version"`
-	DesignRefs     []string   `json:"designRefs"`
+	ID                  string     `json:"id"`
+	ParentID            string     `json:"parentId,omitempty"`
+	ProviderIterationID string     `json:"providerIterationId,omitempty"`
+	Title               string     `json:"title"`
+	Description         string     `json:"description"`
+	Status              TaskStatus `json:"status"`
+	ProviderStatus      string     `json:"providerStatus,omitempty"`
+	Version             string     `json:"version"`
+	DesignRefs          []string   `json:"designRefs"`
 }
 type Design struct {
 	Overview string            `json:"overview"`

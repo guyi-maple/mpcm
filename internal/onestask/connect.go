@@ -60,6 +60,9 @@ func connect(ctx context.Context, args []string, in io.Reader, out io.Writer, cl
 	if (*issueType == "") == (*issueTypeName == "") {
 		return nil, errors.New("provide exactly one of --issue-type or --issue-type-name")
 	}
+	if *issueTypeName != "" && *issueTypeName != "子任务" {
+		return nil, errors.New("ONES task provider supports only the 子任务 issue type")
+	}
 	if (*projectName != "" && strings.TrimSpace(*projectName) == "") || (*issueTypeName != "" && strings.TrimSpace(*issueTypeName) == "") {
 		return nil, errors.New("project and issue type names must not be blank")
 	}
@@ -145,6 +148,9 @@ func connect(ctx context.Context, args []string, in io.Reader, out io.Writer, cl
 		}
 		for _, t := range types.IssueTypes {
 			if *issueType != "" && t.ID == *issueType {
+				if t.Name != "子任务" {
+					return nil, fmt.Errorf("ONES task provider supports only 子任务; issue type %q is %q", t.ID, t.Name)
+				}
 				found = true
 			}
 			if *issueTypeName != "" && t.Name == *issueTypeName {

@@ -29,13 +29,13 @@ ONES Task Provider 可以通过 `mpcm provider task connect ones --project PROJE
 也可通过名称连接（名称区分大小写、精确匹配）：
 
 ```sh
-mpcm provider task connect ones --project-name MPCM --issue-type-name 需求 \
+mpcm provider task connect ones --project-name MPCM --issue-type-name 子任务 \
   --token-file /absolute/path/to/token
 ```
 
 项目和工作项类型分别可选择 ID 或名称，支持混用。名称重复时会列出候选 ID，需使用对应 ID 重新连接；项目名称搜索达到 50 条时可能被截断，也需使用项目 ID。解析与验证成功后配置保存 ID，连接失败不会覆盖原配置。
 
-连接 ONES Task Provider 后，可使用 `ones` 命名空间中的专属只读命令：
+ONES Task Provider 仅接受工作项类型“子任务”；原来连接“需求”的配置需要重新连接。连接后可使用 `ones` 命名空间中的命令：
 
 ```sh
 mpcm provider task ones project search --name MPCM
@@ -73,7 +73,7 @@ mpcm iteration current sprint-1
 mpcm task create --title '实现功能'
 ```
 
-映射按任务 Provider 命名空间隔离，保存在 Storage Provider 中；不同协作者应共享同一存储。绑定只记录标识，不创建或验证远端迭代；同一命名空间内映射不可修改，远端迭代不能绑定多个本地迭代。ONES 创建任务要求先绑定，并将远端 ID 作为所属迭代字段传入；YAML Provider 仍使用本地迭代归属，不要求绑定。此关联为将来按远端迭代同步任务预留，当前尚未实现同步。
+映射按任务 Provider 命名空间隔离，保存在 Storage Provider 中；不同协作者应共享同一存储。绑定只记录标识，不创建或验证远端迭代；同一命名空间内映射不可修改，远端迭代不能绑定多个本地迭代。ONES 创建任务要求先绑定，并将远端 ID 作为所属迭代字段传入；YAML Provider 仍使用本地迭代归属，不要求绑定。使用 `mpcm task sync` 可将绑定迭代内的 ONES 子任务关联到本地迭代；同步只增不删，可重复执行，任务的内容和状态仍以 ONES 为准。
 
 ## 统一任务状态
 
@@ -102,3 +102,19 @@ mpcm task tree
 ```
 
 `task get` 和 `task context` 会显示直接上级；`children` 只列出直接子任务，`tree` 显示完整层级。父子关系在创建时确定，当前不支持修改上级。每个任务仍有独立状态和租约；迭代归档要求该迭代所有成员完成，归档快照保留上级 ID。YAML Provider 不设层级深度上限。ONES 使用原生父工作项关系，其工作项类型配置和服务端可能限制可创建的层级；服务端拒绝时 CLI 会返回错误。
+
+## ONES 需求驱动的工作流程
+
+先使用 `--issue-type-name 子任务` 连接 ONES，并将本地迭代绑定到 ONES 迭代。已有设计时，通过 `mpcm task create` 创建顶层任务会自动创建并复用当前迭代的承载需求；通过 `--parent` 创建下级任务时使用指定的本地父任务。承载需求映射按迭代和 Provider 命名空间保存在 Storage Provider 中，多人协作需共享该存储。
+
+当 ONES 迭代已有需求时，读取需求标题和完整描述，Agent 可据此整理设计：
+
+```sh
+mpcm provider task ones requirement list --iteration ONES_SPRINT_ID
+mpcm provider task ones task create --iteration ONES_SPRINT_ID \
+  --requirement REQUIREMENT_ID --title '实现功能' --description '实现说明'
+mpcm iteration current sprint-1
+mpcm task sync
+```
+
+专属创建命令要求 ONES 迭代已绑定到活动的本地迭代，并确认需求属于该项目和迭代；它使用本地迭代协调锁，创建后不会自动加入 CLI 任务清单，需执行 `task sync`。同步在读取全部结果成功后逐项关联，不删除现有任务；部分关联失败时先检查协调锁并按恢复流程处理，再重试。ONES 查询最多 1000 条，超过时会报错而非静默遗漏。

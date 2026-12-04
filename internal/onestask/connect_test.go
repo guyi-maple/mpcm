@@ -62,13 +62,13 @@ func TestConnectByNameAndID(t *testing.T) {
 		selectors []string
 		wantCalls string
 	}{
-		{"names", []string{"--project-name", "MPCM", "--issue-type-name", "需求"}, "search_for_projects,get_issue_types,get_issue_types,get_issue_fields"},
+		{"names", []string{"--project-name", "MPCM", "--issue-type-name", "子任务"}, "search_for_projects,get_issue_types,get_issue_types,get_issue_fields"},
 		{"ids", []string{"--project", "p1", "--issue-type", "t2"}, "get_issue_types,get_issue_types,get_issue_fields"},
 		{"mixed", []string{"--project-name", "MPCM", "--issue-type", "t2"}, "search_for_projects,get_issue_types,get_issue_types,get_issue_fields"},
-		{"mixed-reverse", []string{"--project", "p1", "--issue-type-name", "需求"}, "get_issue_types,get_issue_types,get_issue_fields"},
+		{"mixed-reverse", []string{"--project", "p1", "--issue-type-name", "子任务"}, "get_issue_types,get_issue_types,get_issue_fields"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &connectFake{projects: []namedID{{"p1", "MPCM"}, {"p2", "MPCM other"}}, pages: map[string][]namedID{"": {{"t1", "缺陷"}}, "1": {{"t2", "需求"}}}, next: map[string]string{"": "0"}}
+			fake := &connectFake{projects: []namedID{{"p1", "MPCM"}, {"p2", "MPCM other"}}, pages: map[string][]namedID{"": {{"t1", "缺陷"}}, "1": {{"t2", "子任务"}}}, next: map[string]string{"": "0"}}
 			args := append(append([]string{}, tc.selectors...), "--token-file", token)
 			settings, err := connect(context.Background(), args, strings.NewReader(""), &bytes.Buffer{}, func(_, _ string) Client { return fake })
 			if err != nil {
@@ -89,7 +89,7 @@ func TestConnectRejectsAmbiguousAndInvalidSelectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	mk := func() *connectFake {
-		return &connectFake{projects: []namedID{{"p1", "MPCM"}}, pages: map[string][]namedID{"": {{"t1", "需求"}}}, next: map[string]string{}}
+		return &connectFake{projects: []namedID{{"p1", "MPCM"}}, pages: map[string][]namedID{"": {{"t1", "子任务"}}}, next: map[string]string{}}
 	}
 	cases := []struct {
 		name     string
@@ -97,18 +97,18 @@ func TestConnectRejectsAmbiguousAndInvalidSelectors(t *testing.T) {
 		setup    func(*connectFake)
 		contains []string
 	}{
-		{"duplicate project", []string{"--project-name", "MPCM", "--issue-type-name", "需求"}, func(f *connectFake) { f.projects = append(f.projects, namedID{"p2", "MPCM"}) }, []string{"--project", "p1", "p2"}},
-		{"duplicate type across pages", []string{"--project", "p1", "--issue-type-name", "需求"}, func(f *connectFake) { f.pages["1"] = []namedID{{"t2", "需求"}}; f.next[""] = "0" }, []string{"--issue-type", "t1", "t2"}},
+		{"duplicate project", []string{"--project-name", "MPCM", "--issue-type-name", "子任务"}, func(f *connectFake) { f.projects = append(f.projects, namedID{"p2", "MPCM"}) }, []string{"--project", "p1", "p2"}},
+		{"duplicate type across pages", []string{"--project", "p1", "--issue-type-name", "子任务"}, func(f *connectFake) { f.pages["1"] = []namedID{{"t2", "子任务"}}; f.next[""] = "0" }, []string{"--issue-type", "t1", "t2"}},
 		{"missing project", []string{"--project-name", "missing", "--issue-type", "t1"}, nil, []string{"not found"}},
-		{"missing type", []string{"--project", "p1", "--issue-type-name", "other"}, nil, []string{"not found"}},
+		{"missing type", []string{"--project", "p1", "--issue-type-name", "other"}, nil, []string{"supports only"}},
 		{"conflicting project", []string{"--project", "p1", "--project-name", "MPCM", "--issue-type", "t1"}, nil, []string{"exactly one"}},
-		{"conflicting type", []string{"--project", "p1", "--issue-type", "t1", "--issue-type-name", "需求"}, nil, []string{"exactly one"}},
+		{"conflicting type", []string{"--project", "p1", "--issue-type", "t1", "--issue-type-name", "子任务"}, nil, []string{"exactly one"}},
 		{"truncated projects", []string{"--project-name", "MPCM", "--issue-type", "t1"}, func(f *connectFake) {
 			for i := 0; i < 49; i++ {
 				f.projects = append(f.projects, namedID{fmt.Sprint(i), "other"})
 			}
 		}, []string{"truncated", "--project"}},
-		{"invalid cursor", []string{"--project", "p1", "--issue-type-name", "需求"}, func(f *connectFake) { f.next[""] = "0"; f.next["1"] = "0" }, []string{"cursor"}},
+		{"invalid cursor", []string{"--project", "p1", "--issue-type-name", "子任务"}, func(f *connectFake) { f.next[""] = "0"; f.next["1"] = "0" }, []string{"cursor"}},
 		{"failed field validation", []string{"--project", "p1", "--issue-type", "t1"}, func(f *connectFake) { f.fieldError = true }, []string{"field failure"}},
 	}
 	for _, tc := range cases {

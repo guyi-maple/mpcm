@@ -36,11 +36,11 @@ func TestEveryCommandHelpWithoutProviders(t *testing.T) {
 		{"provider task", "yaml"}, {"provider coordination", "git"}, {"provider storage", "file"},
 		{"provider task connect", "ones"}, {"provider coordination connect", "git"}, {"provider storage connect", "file"},
 		{"provider task connect yaml", "--path"}, {"provider task connect ones", "--token-file"}, {"provider coordination connect git", "--path"}, {"provider storage connect file", "--path"},
-		{"provider task ones iteration", "search"}, {"provider task ones iteration list", "--formt-json"}, {"provider task ones iteration search", "--name"}, {"provider task ones status", "mappings"}, {"provider task ones status list", "status IDs"}, {"provider task ones status mappings", "mappings"}, {"provider task info", "JSON"}, {"provider coordination info", "JSON"}, {"provider storage info", "JSON"},
+		{"provider task ones requirement", "list"}, {"provider task ones requirement list", "--iteration"}, {"provider task ones task", "create"}, {"provider task ones task create", "--requirement"}, {"provider task ones iteration", "search"}, {"provider task ones iteration list", "--formt-json"}, {"provider task ones iteration search", "--name"}, {"provider task ones status", "mappings"}, {"provider task ones status list", "status IDs"}, {"provider task ones status mappings", "mappings"}, {"provider task info", "JSON"}, {"provider coordination info", "JSON"}, {"provider storage info", "JSON"},
 		{"provider task ones project", "search"}, {"provider task ones project search", "--name"}, {"provider task ones issue-type", "list"}, {"provider task ones issue-type list", "--project"},
 		{"iteration", "create"}, {"iteration bind", "--provider-iteration"}, {"iteration binding", "remote"}, {"iteration create", "--name"}, {"iteration current", "configuration"}, {"iteration list", "states"}, {"iteration add-task", "TASK"},
 		{"iteration archive", "archive"}, {"iteration archive run", "snapshot"}, {"iteration archive show", "JSON"}, {"iteration archive lock", "JSON"}, {"iteration archive recover", "--confirm-reconciled"}, {"iteration archive status", "not_started"}, {"iteration archive check", "complete"},
-		{"design", "design"}, {"design get", "overview"}, {"design put", "--section"}, {"task", "lease"}, {"task list", "status"}, {"task get", "ID"}, {"task children", "direct"}, {"task tree", "hierarchy"}, {"task context", "sections"}, {"task create", "--title"}, {"task refs", "--fence"}, {"task transition", "--from"},
+		{"design", "design"}, {"design get", "overview"}, {"design put", "--section"}, {"task", "lease"}, {"task list", "status"}, {"task sync", "iteration"}, {"task get", "ID"}, {"task children", "direct"}, {"task tree", "hierarchy"}, {"task context", "sections"}, {"task create", "--title"}, {"task refs", "--fence"}, {"task transition", "--from"},
 		{"task lease", "credential"}, {"task lease get", "JSON"}, {"task lease claim", "--owner"}, {"task lease renew", "--ttl"}, {"task lease release", "--fence"}, {"task lease recover", "--confirm-stopped"}, {"task lease finish-recovery", "--confirm-reconciled"},
 	}
 	for _, tc := range cases {
@@ -105,6 +105,8 @@ func TestConfiguredProviderCompletion(t *testing.T) {
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", ""}, "iteration"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "iteration", ""}, "search"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "iteration", "search", "--"}, "--name"},
+		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "requirement", ""}, "list"},
+		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "task", "create", "--"}, "--requirement"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "iteration", "list", "--"}, "--formt-json"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "project", ""}, "search"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "issue-type", "list", "--"}, "--project"},

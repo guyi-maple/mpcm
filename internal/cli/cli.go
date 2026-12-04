@@ -150,11 +150,18 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			if kind == "task" && len(args) > 0 && args[0] == "ones" {
 				sub := args[1:]
 				if len(sub) == 0 || (len(sub) == 1 && (sub[0] == "--help" || sub[0] == "-h")) {
-					_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones COMMAND [options]\n\nONES commands:\n  info             Show ONES configuration\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  status list      List project status IDs\n  status mappings  Show configured status mappings\n\nOptions:\n      --formt-json  Output JSON instead of terminal text")
+					_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones COMMAND [options]\n\nONES commands:\n  info             Show ONES configuration\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  requirement list List iteration requirements\n  task create      Create subtask under requirement\n  status list      List project status IDs\n  status mappings  Show configured status mappings\n\nOptions:\n      --formt-json  Output JSON instead of terminal text")
 					return err
 				}
 				if providerHelp(out, kind, args) {
 					return nil
+				}
+				if len(sub) >= 2 && sub[0] == "task" && sub[1] == "create" {
+					cfg, err := providerconfig.Load()
+					if err != nil {
+						return err
+					}
+					return guardONESCreate(c.Context(), cfg, s, sub, func() error { return providerconfig.CommandNamed(c.Context(), kind, "ones", sub, in, out) })
 				}
 				return providerconfig.CommandNamed(c.Context(), kind, "ones", sub, in, out)
 			}
@@ -510,6 +517,47 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		}
 		return tasks, nil
 	}
+	syncCmd := &cobra.Command{Use: "sync", Short: "Import tasks from the selected provider iteration", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		if iterationID == "" {
+			return core.NotApplied(fmt.Errorf("no current iteration; use mpcm iteration current ID"))
+		}
+		provider, ok := s.Tasks.(core.IterationTaskSyncProvider)
+		if !ok {
+			return core.NotApplied(fmt.Errorf("task provider does not support iteration sync"))
+		}
+		bindings, ok := iterationRoot.(core.IterationBindingStore)
+		if !ok || iterationTasks == nil || s.TaskNamespace == "" {
+			return core.NotApplied(core.ErrNotConfigured)
+		}
+		binding, found, err := bindings.GetProviderIteration(c.Context(), iterationID, s.TaskNamespace)
+		if err != nil {
+			return core.NotApplied(err)
+		}
+		if !found {
+			return core.NotApplied(fmt.Errorf("no task provider iteration binding for %q", iterationID))
+		}
+		tasks, err := provider.ListInIteration(c.Context(), binding)
+		if err != nil {
+			return core.NotApplied(err)
+		}
+		count := 0
+		for _, t := range tasks {
+			if err = iterationTasks.AddIterationTask(c.Context(), iterationID, s.TaskNamespace, t.ID); err != nil {
+				if count > 0 {
+					return fmt.Errorf("sync stopped after %d tasks; task %q could not be associated: %v", count, t.ID, err)
+				}
+				return fmt.Errorf("sync could not associate task %q: %w", t.ID, err)
+			}
+			count++
+		}
+		if jsonMode {
+			return output.Write(out, true, map[string]any{"iteration": iterationID, "task_count": count})
+		}
+		_, err = fmt.Fprintf(out, "synchronized %d tasks\n", count)
+		return err
+	}}
+	guardWrite(syncCmd, false)
+	task.AddCommand(syncCmd)
 	task.AddCommand(&cobra.Command{Use: "list", Short: "List tasks", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		tasks, err := listIterationTasks(c)
 		if err != nil {
@@ -635,6 +683,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			}
 		}
 		var v core.Task
+		actualParent := parentID
 		if strings.TrimSpace(title) == "" {
 			return core.NotApplied(fmt.Errorf("--title is required"))
 		}
@@ -658,15 +707,55 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			if !found {
 				return core.NotApplied(fmt.Errorf("no task provider iteration binding for %q; use mpcm iteration bind %s --provider-iteration ID", iterationID, iterationID))
 			}
-			v, e = provider.CreateInIteration(c.Context(), core.Task{Title: title, Description: d, ParentID: parentID}, binding)
+			if actualParent == "" {
+				if carrierProvider, ok := s.Tasks.(core.IterationCarrierProvider); ok {
+					carriers, ok := iterationRoot.(core.IterationCarrierStore)
+					if !ok {
+						return core.NotApplied(fmt.Errorf("storage provider does not support iteration carriers"))
+					}
+					carrier, found, err := carriers.GetIterationCarrier(c.Context(), iterationID, s.TaskNamespace)
+					if err != nil {
+						return core.NotApplied(err)
+					}
+					if !found {
+						iterations, ok := iterationRoot.(core.IterationStore)
+						if !ok {
+							return core.NotApplied(core.ErrNotConfigured)
+						}
+						items, err := iterations.ListIterations(c.Context())
+						if err != nil {
+							return core.NotApplied(err)
+						}
+						name := ""
+						for _, item := range items {
+							if item.ID == iterationID {
+								name = item.Name
+								break
+							}
+						}
+						if name == "" {
+							return core.NotApplied(fmt.Errorf("iteration %q not found", iterationID))
+						}
+						carrier, err = carrierProvider.CreateCarrierRequirement(c.Context(), binding, name)
+						if err != nil {
+							return err
+						}
+						if err = carriers.PutIterationCarrier(c.Context(), iterationID, s.TaskNamespace, carrier); err != nil {
+							return fmt.Errorf("ONES carrier requirement %q was created but could not be saved; reconcile before retrying: %w", carrier, err)
+						}
+					}
+					actualParent = carrier
+				}
+			}
+			v, e = provider.CreateInIteration(c.Context(), core.Task{Title: title, Description: d, ParentID: actualParent}, binding)
 		} else {
 			v, e = s.Create(c.Context(), core.Task{Title: title, Description: d, ParentID: parentID})
 		}
 		if e != nil {
 			return e
 		}
-		if v.ParentID != parentID {
-			return fmt.Errorf("task %q was created but its parent is %q instead of %q; reconcile before retrying", v.ID, v.ParentID, parentID)
+		if v.ParentID != actualParent {
+			return fmt.Errorf("task %q was created but its parent is %q instead of %q; reconcile before retrying", v.ID, v.ParentID, actualParent)
 		}
 		if e = iterationTasks.AddIterationTask(c.Context(), iterationID, s.TaskNamespace, v.ID); e != nil {
 			// Creation succeeded, so surface the task ID for reconciliation.
