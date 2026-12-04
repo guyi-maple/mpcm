@@ -20,6 +20,10 @@ type remoteIterationTasks struct {
 	fail           bool
 }
 
+func (*remoteIterationTasks) SelfCheck(context.Context) (core.TaskProviderCheck, error) {
+	return core.TaskProviderCheck{}, nil
+}
+
 func (p *remoteIterationTasks) List(context.Context) ([]core.Task, error) {
 	out := []core.Task{}
 	for _, v := range p.tasks {

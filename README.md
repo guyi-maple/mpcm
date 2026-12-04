@@ -86,7 +86,7 @@ mpcm provider task connect ones --project PROJECT_ID --issue-type TYPE_ID --toke
   --status-map PLANNING_ID=todo --status-map DESIGN_ID=doing --status-map CLOSED_ID=done
 ```
 
-ONES 流转时所有当前可执行工作流的目标状态都必须有显式映射；映射到目标统一状态的工作流必须恰好有一个，缺失或歧义时不会选择工作流。多种 ONES 状态可映射到同一统一状态，但 CLI 不能表达同一统一状态内部的流转。历史配置仍可读取 ONES 的已知类别；原来使用 ONES 状态 ID 作为 `--from/--to` 的调用需要改用统一状态。映射未知类别时会报错而非猜测。
+ONES 流转时所有当前可执行工作流的目标状态都必须有显式映射；映射到目标统一状态的工作流必须恰好有一个，缺失或歧义时不会选择工作流。多种 ONES 状态可映射到同一统一状态，但 CLI 不能表达同一统一状态内部的流转。当多个工作流均映射到目标统一状态时，错误会列出候选 ID；核对后可使用 `task transition --ones-workflow ID` 明确选择，所选工作流仍须从当前状态出发且映射到目标状态。历史配置仍可读取 ONES 的已知类别；原来使用 ONES 状态 ID 作为 `--from/--to` 的调用需要改用统一状态。映射未知类别时会报错而非猜测。
 
 ## 任务层级
 
@@ -118,3 +118,34 @@ mpcm task sync
 ```
 
 专属创建命令要求 ONES 迭代已绑定到活动的本地迭代，并确认需求属于该项目和迭代；它使用本地迭代协调锁，创建后不会自动加入 CLI 任务清单，需执行 `task sync`。同步在读取全部结果成功后逐项关联，不删除现有任务；部分关联失败时先检查协调锁并按恢复流程处理，再重试。ONES 查询最多 1000 条，超过时会报错而非静默遗漏。
+
+## Task Provider 自检与 ONES 工作流配置
+
+`mpcm provider task check` 对当前 Task Provider 做只读自检；发现问题时返回非零状态，输出 `issues`。`unverified` 列出不能验证的部分。ONES MCP 只提供具体工作项当前状态可执行的流转，不能只读获取完整流转图；可用 `mpcm provider task check --requirement REQUIREMENT_ID` 检查该需求当前状态的下一步，其余状态仍报告为未验证。加 `--formt-json` 获取结构化结果。
+
+ONES 使用 `planning`、`design`、`approved`、`development` 和 `development_done` 表示业务步骤，默认分别对应“待规划”、“方案设计中”、“方案评审通过”、“研发中”和“研发完成”。查看步骤和配置：
+
+```sh
+mpcm provider task ones workflow show
+mpcm provider task ones workflow set-status --step design --name '设计准备'
+mpcm provider task ones workflow set-route --from '待规划' --to '方案评审通过' --via '设计准备' --via '审批中'
+mpcm provider task check --requirement REQUIREMENT_ID
+```
+
+`set-route` 按名称精确匹配起点和终点，重复 `--via` 指定顺序；省略 `--via` 表示直接流转。每一步执行前都重新核验 ONES 唯一可执行工作流，失败可能已到达中间状态，需要查看错误及远端状态后恢复。配置只保存在本地 Provider 连接，不修改 ONES 项目设置；重连同一 ONES 项目保留该配置，切换项目时使用该项目的默认配置。任务状态的 `--status-map` 与上述需求步骤映射是不同配置。
+
+ONES 一级子任务通过 CLI 流转到 `done` 后，Provider 查询该需求下所有直接一级子任务；全部完成时将需求从配置的 `development` 流转到 `development_done`。查询与 ONES 外部写入并非原子操作，其他客户端并发操作可能影响结果。子任务完成但需求检查失败时，先核对任务、需求与协调锁，处理保留的恢复状态，再用 `mpcm provider task ones requirement reconcile --iteration ONES迭代ID --requirement 需求ID` 重新检查；该操作不会完成子任务。
+
+### 自动完成上级任务
+
+通过 `task transition --to done` 完成任务后，CLI 查询该任务上级的全部直接子任务；若全部完成，会自动领取上级租约并推进上级状态，并继续逐级检查。上级为 `todo` 时先流转到 `doing` 再流转到 `done`。ONES 外部需求由 ONES Provider 的需求状态逻辑处理；普通上级任务必须属于当前本地迭代。查询不完整、上级被领取或后端不允许所需流转时不会强行完成上级；已完成的子任务保持完成。
+
+如果上推中断，先按错误信息核对任务与租约，并处理任何保留的迭代锁；若输出包含 `recovery` 凭证，请妥善保存并按租约恢复流程核对在途请求。核对后从已完成的子任务重试：
+
+```sh
+mpcm task cascade CHILD_TASK_ID --actor USER
+```
+
+ONES 上级任务若有多个映射到 `done` 的可执行流转，CLI 不会猜测；可在 `task transition` 或 `task cascade` 上使用 `--parent-ones-workflow WORKFLOW_ID` 明确选择上级完成流转。该 ID 应适用于本次上推中需要完成的各级 ONES 上级任务。
+
+同一迭代的 CLI 写入使用迭代协调锁；其他客户端直接修改后端时，读取子任务与完成上级不是跨系统原子事务。

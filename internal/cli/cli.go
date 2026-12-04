@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -135,7 +136,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			if len(args) == 0 || (len(args) == 1 && (args[0] == "--help" || args[0] == "-h")) {
 				fmt.Fprintf(out, "Usage: mpcm provider %s connect NAME [provider options]\nAvailable providers: %s\nProvider commands depend on the selected provider. Use connect NAME --help for options.\nOptions: --formt-json outputs JSON instead of terminal text.\n", kind, strings.Join(providerNames(kind), ", "))
 				if kind == "task" {
-					fmt.Fprintln(out, "Commands: info; ones (ONES-specific commands, including ones project search). Run mpcm provider task ones --help.")
+					fmt.Fprintln(out, "Commands: info; check (self-check); ones (ONES-specific commands, including ones project search). Run mpcm provider task ones --help.")
 				} else {
 					fmt.Fprintln(out, "Commands: info")
 				}
@@ -147,16 +148,60 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 				}
 				return nil
 			}
+			if kind == "task" && len(args) > 0 && args[0] == "check" && !(len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
+				fs := flag.NewFlagSet("task check", flag.ContinueOnError)
+				fs.SetOutput(errOut)
+				requirement := fs.String("requirement", "", "ONES requirement ID for checking its current executable workflows")
+				if err := fs.Parse(args[1:]); err != nil {
+					return err
+				}
+				if fs.NArg() != 0 {
+					return fmt.Errorf("task check takes no positional arguments")
+				}
+				cfg, err := providerconfig.Load()
+				if err != nil {
+					return err
+				}
+				s, err = cfg.Resolve(s)
+				if err != nil {
+					return err
+				}
+				if s.Tasks == nil {
+					return core.ErrNotConfigured
+				}
+				var report core.TaskProviderCheck
+				if *requirement != "" {
+					checker, ok := s.Tasks.(interface {
+						SelfCheckRequirement(context.Context, string) (core.TaskProviderCheck, error)
+					})
+					if !ok {
+						return fmt.Errorf("--requirement requires ONES task provider")
+					}
+					report, err = checker.SelfCheckRequirement(c.Context(), *requirement)
+				} else {
+					report, err = s.Tasks.SelfCheck(c.Context())
+				}
+				if err != nil {
+					return err
+				}
+				if err = output.Write(out, jsonMode, report); err != nil {
+					return err
+				}
+				if len(report.Issues) > 0 {
+					return fmt.Errorf("task provider self-check found %d issue(s)", len(report.Issues))
+				}
+				return nil
+			}
 			if kind == "task" && len(args) > 0 && args[0] == "ones" {
 				sub := args[1:]
 				if len(sub) == 0 || (len(sub) == 1 && (sub[0] == "--help" || sub[0] == "-h")) {
-					_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones COMMAND [options]\n\nONES commands:\n  info             Show ONES configuration\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  requirement list List iteration requirements\n  requirement approve Approve all iteration requirements\n  task create      Create subtask under requirement\n  status list      List project status IDs\n  status mappings  Show configured status mappings\n\nOptions:\n      --formt-json  Output JSON instead of terminal text")
+					_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones COMMAND [options]\n\nONES commands:\n  info             Show ONES configuration\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  requirement list List iteration requirements\n  requirement approve Approve all iteration requirements\n  requirement reconcile Recheck and complete a requirement\n  task create      Create subtask under requirement\n  workflow         Show or configure requirement workflow\n  status list      List project status IDs\n  status mappings  Show configured status mappings\n\nOptions:\n      --formt-json  Output JSON instead of terminal text")
 					return err
 				}
 				if providerHelp(out, kind, args) {
 					return nil
 				}
-				if len(sub) >= 2 && ((sub[0] == "task" && sub[1] == "create") || (sub[0] == "requirement" && sub[1] == "approve")) {
+				if len(sub) >= 2 && ((sub[0] == "task" && sub[1] == "create") || (sub[0] == "requirement" && (sub[1] == "approve" || sub[1] == "reconcile"))) {
 					cfg, err := providerconfig.Load()
 					if err != nil {
 						return err
@@ -165,7 +210,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 				}
 				return providerconfig.CommandNamed(c.Context(), kind, "ones", sub, in, out)
 			}
-			if kind == "task" && len(args) > 0 && args[0] != "info" {
+			if kind == "task" && len(args) > 0 && args[0] != "info" && args[0] != "check" {
 				return fmt.Errorf("unknown task provider command %q; ONES-specific commands use mpcm provider task ones", args[0])
 			}
 			if providerHelp(out, kind, args) {
@@ -255,6 +300,27 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		}
 		_, e = fmt.Fprintf(out, "version: %s\ndesign-refs: %s\ndescription:\n%s\n", t.Version, strings.Join(t.DesignRefs, ", "), t.Description)
 		return e
+	}
+	printCascade := func(t core.Task, result cascadeResult) error {
+		if jsonMode {
+			return output.Write(out, true, struct {
+				core.Task
+				AutoCompleted []core.Task      `json:"auto_completed,omitempty"`
+				Recovery      *cascadeRecovery `json:"recovery,omitempty"`
+			}{t, result.Completed, result.Recovery})
+		}
+		if err := printTask(t); err != nil {
+			return err
+		}
+		for _, parent := range result.Completed {
+			if _, err := fmt.Fprintf(out, "automatically completed parent: %s\n", parent.ID); err != nil {
+				return err
+			}
+		}
+		if result.Recovery != nil {
+			return output.Write(out, false, result.Recovery)
+		}
+		return nil
 	}
 	root.AddCommand(&cobra.Command{Use: "version", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
 		if jsonMode {
@@ -797,14 +863,27 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	ref.Flags().StringArrayVar(&refs, "ref", nil, "design section ID, repeatable")
 	guardWrite(ref, false)
 	task.AddCommand(ref)
-	var actor, expected, from, to string
+	var actor, expected, from, to, workflowID, parentWorkflowID string
 	tr := &cobra.Command{Use: "transition ID", Short: "Change task status under a lease", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
 		if err := requireIterationTask(c, a[0]); err != nil {
 			return core.NotApplied(err)
 		}
-		v, e := s.Transition(c.Context(), core.Transition{TaskID: a[0], ExpectedVersion: expected, Actor: actor, From: from, To: to}, credential, fence)
+		if workflowID != "" || parentWorkflowID != "" {
+			if _, ok := s.Tasks.(interface{ SupportsWorkflowSelection() }); !ok {
+				return core.NotApplied(fmt.Errorf("ONES workflow selection requires ONES task provider"))
+			}
+		}
+		v, e := s.Transition(c.Context(), core.Transition{TaskID: a[0], ExpectedVersion: expected, Actor: actor, From: from, To: to, WorkflowID: workflowID}, credential, fence)
 		if e != nil {
 			return e
+		}
+		if v.Status == core.StatusDone {
+			result, cascadeErr := cascadeParents(c.Context(), s, iterationTasks, iterationID, v, actor, parentWorkflowID)
+			printErr := printCascade(v, result)
+			if cascadeErr != nil {
+				return errors.Join(fmt.Errorf("task %q completed; automatic parent completion stopped; use task cascade %s --actor %s after reconciliation: %w", v.ID, v.ID, actor, cascadeErr), printErr)
+			}
+			return core.NotApplied(printErr)
 		}
 		return core.NotApplied(printTask(v))
 	}}
@@ -814,8 +893,38 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	tr.Flags().StringVar(&expected, "version", "", "expected version")
 	tr.Flags().StringVar(&from, "from", "", "expected unified status: todo, doing, or done")
 	tr.Flags().StringVar(&to, "to", "", "target unified status: todo, doing, or done")
+	tr.Flags().StringVar(&workflowID, "ones-workflow", "", "explicit ONES workflow ID when multiple workflows match")
+	tr.Flags().StringVar(&parentWorkflowID, "parent-ones-workflow", "", "explicit ONES workflow ID for completing parent tasks")
 	guardWrite(tr, false)
 	task.AddCommand(tr)
+	var cascadeActor, cascadeWorkflowID string
+	cascade := &cobra.Command{Use: "cascade ID", Short: "Retry automatic completion of parent tasks", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if strings.TrimSpace(cascadeActor) == "" {
+			return core.NotApplied(errors.New("--actor is required"))
+		}
+		if cascadeWorkflowID != "" {
+			if _, ok := s.Tasks.(interface{ SupportsWorkflowSelection() }); !ok {
+				return core.NotApplied(fmt.Errorf("--parent-ones-workflow requires ONES task provider"))
+			}
+		}
+		if err := requireIterationTask(c, a[0]); err != nil {
+			return core.NotApplied(err)
+		}
+		child, err := s.Get(c.Context(), a[0])
+		if err != nil {
+			return core.NotApplied(err)
+		}
+		result, cascadeErr := cascadeParents(c.Context(), s, iterationTasks, iterationID, child, cascadeActor, cascadeWorkflowID)
+		printErr := printCascade(child, result)
+		if cascadeErr != nil {
+			return errors.Join(fmt.Errorf("automatic parent completion stopped for task %q: %w", child.ID, cascadeErr), printErr)
+		}
+		return core.NotApplied(printErr)
+	}}
+	cascade.Flags().StringVar(&cascadeActor, "actor", "", "actor responsible for automatic parent completion")
+	cascade.Flags().StringVar(&cascadeWorkflowID, "parent-ones-workflow", "", "explicit ONES workflow ID for completing parent tasks")
+	guardWrite(cascade, false)
+	task.AddCommand(cascade)
 	lease := &cobra.Command{Use: "lease", Short: "Manage task leases"}
 	task.AddCommand(lease)
 	lease.AddCommand(&cobra.Command{Use: "get ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {

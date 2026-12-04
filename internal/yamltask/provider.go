@@ -21,6 +21,25 @@ type Provider struct{ Path string }
 
 var _ core.TaskProvider = Provider{}
 
+func (p Provider) ListDirectChildren(ctx context.Context, parent string) ([]core.Task, error) {
+	tasks, err := p.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	children := []core.Task{}
+	for _, task := range tasks {
+		if task.ParentID == parent {
+			children = append(children, task)
+		}
+	}
+	return children, nil
+}
+
+func (p Provider) SelfCheck(ctx context.Context) (core.TaskProviderCheck, error) {
+	_, err := p.List(ctx)
+	return core.TaskProviderCheck{Provider: "yaml", Issues: []string{}, Unverified: []string{}}, err
+}
+
 type task struct {
 	ID                string `yaml:"id"`
 	Title             string `yaml:"title"`

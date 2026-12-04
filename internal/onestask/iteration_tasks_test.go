@@ -66,10 +66,12 @@ func (f *workflowClient) Call(_ context.Context, name string, args any, out any)
 			issueType, _ = f.created[len(f.created)-1]["issueTypeID"].(string)
 		}
 		status := "todo"
+		statusName := "待办"
 		if id == "req1" && f.reviewing {
 			status = "review"
+			statusName = "方案设计中"
 		}
-		data = map[string]any{"result": "SUCCESS", "data": map[string]any{"id": id, "title": title, "descriptionText": description, "parent": map[string]string{"id": parent}, "sprint": map[string]string{"id": "sprint"}, "project": map[string]string{"id": "project"}, "issueType": map[string]string{"id": issueType}, "status": map[string]string{"id": status, "category": "to_do"}, "serverUpdateStamp": 1}}
+		data = map[string]any{"result": "SUCCESS", "data": map[string]any{"id": id, "title": title, "descriptionText": description, "parent": map[string]string{"id": parent}, "sprint": map[string]string{"id": "sprint"}, "project": map[string]string{"id": "project"}, "issueType": map[string]string{"id": issueType}, "status": map[string]string{"id": status, "name": statusName, "category": "to_do"}, "serverUpdateStamp": 1}}
 	case "get_issue_status":
 		data = map[string]any{"data": []map[string]string{{"uuid": "review", "name": "方案设计中"}}}
 	case "get_issue_executable_workflows":

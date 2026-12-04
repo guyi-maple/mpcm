@@ -30,8 +30,10 @@ func providerCompletion(kind string) func(*cobra.Command, []string, string) ([]s
 		if len(args) == 0 {
 			candidates = []string{"connect", "info"}
 			if kind == "task" {
-				candidates = append(candidates, "ones")
+				candidates = append(candidates, "ones", "check")
 			}
+		} else if args[0] == "check" && kind == "task" && strings.HasPrefix(word, "-") {
+			candidates = []string{"--requirement", "--formt-json", "--help"}
 		} else if args[0] == "connect" {
 			if len(args) == 1 {
 				candidates = providerNames(kind)
@@ -47,13 +49,15 @@ func providerCompletion(kind string) func(*cobra.Command, []string, string) ([]s
 		} else if kind == "task" && args[0] == "ones" {
 			sub := args[1:]
 			if len(sub) == 0 {
-				candidates = []string{"info", "project", "issue-type", "status", "iteration", "requirement", "task"}
+				candidates = []string{"info", "project", "issue-type", "status", "iteration", "requirement", "task", "workflow"}
 			} else if len(sub) == 1 {
 				switch sub[0] {
 				case "iteration":
 					candidates = []string{"list", "search"}
 				case "requirement":
-					candidates = []string{"list", "approve"}
+					candidates = []string{"list", "approve", "reconcile"}
+				case "workflow":
+					candidates = []string{"show", "set-status", "set-route"}
 				case "task":
 					candidates = []string{"create"}
 				case "status":
@@ -63,12 +67,24 @@ func providerCompletion(kind string) func(*cobra.Command, []string, string) ([]s
 				case "issue-type":
 					candidates = []string{"list"}
 				}
+			} else if len(sub) > 2 && sub[0] == "workflow" && sub[1] == "set-status" && sub[len(sub)-1] == "--step" && !strings.HasPrefix(word, "-") {
+				candidates = []string{"planning", "design", "approved", "development", "development_done"}
 			} else if len(sub) > 2 && sub[0] == "task" && sub[len(sub)-1] == "--description-file" && !strings.HasPrefix(word, "-") {
 				return nil, cobra.ShellCompDirectiveDefault
 			} else if strings.HasPrefix(word, "-") {
 				switch sub[0] {
 				case "requirement":
 					candidates = []string{"--iteration", "--formt-json", "--help"}
+					if sub[1] == "reconcile" {
+						candidates = append(candidates, "--requirement")
+					}
+				case "workflow":
+					if sub[1] == "set-status" {
+						candidates = []string{"--step", "--name", "--help"}
+					}
+					if sub[1] == "set-route" {
+						candidates = []string{"--from", "--to", "--via", "--help"}
+					}
 				case "task":
 					candidates = []string{"--iteration", "--requirement", "--title", "--description", "--description-file", "--help"}
 				case "iteration":
@@ -119,13 +135,14 @@ func applyCommandHelp(root *cobra.Command) {
 		"task get":                   "Print the task identified by ID, including its parent when present. Example: mpcm task get TASK-1",
 		"task children":              "List direct children of ID in the selected iteration. Example: mpcm task children TASK-1",
 		"task tree":                  "Show the task hierarchy for the selected iteration. Optionally pass ID to show its descendants. Example: mpcm task tree TASK-1",
+		"task cascade":               "Retry automatic parent completion starting from an already completed task in the selected iteration. Requires --actor. Each parent is leased, all direct children are checked, and todo parents move through doing to done. Use --parent-ones-workflow ID to choose an ONES completion workflow when ambiguous. Existing leases prevent completion. If a write or lease outcome is uncertain, the returned recovery credential must be retained and the task and iteration locks reconciled before retry. Example: mpcm task cascade TASK-1 --actor USER",
 		"task context":               "Print the task, design overview and referenced sections. Example: mpcm task context TASK-1",
 		"task create":                "Create a task in the selected iteration; --parent ID creates a child of an existing task in the same iteration. ONES may enforce its own issue hierarchy rules. ONES requires a provider iteration binding (iteration bind) and automatically creates or reuses a carrier requirement for top-level tasks. Requires --title and coordination; --description supplies text, while --description-file reads a file or - for stdin. These options are mutually exclusive. If association fails, the created ID is reported for recovery. Example: mpcm task create --title 'Implement API' --description 'API details'",
 		"task refs":                  "Replace all design section references for ID. Requires a selected iteration, --version, --credential and --fence from a lease. Repeat --ref; no --ref clears references. Example: mpcm task refs TASK-1 --version VERSION --credential SECRET --fence 1 --ref api",
-		"task transition":            "Change status under an active lease. Supply --credential, --fence, --version, --actor, --from and --to; use unified status values todo, doing and done; the provider maps them to its own statuses. Example: mpcm task transition TASK-1 --credential SECRET --fence 1 --version VERSION --actor USER --from todo --to doing",
+		"task transition":            "Change status under an active lease. Supply --credential, --fence, --version, --actor, --from and --to; use unified status values todo, doing and done. When a task reaches done, complete eligible parent tasks after acquiring their leases and checking all direct children. A partial failure reports the completed task; use task cascade to retry after reconciliation. For ambiguous ONES transitions, --ones-workflow ID selects the task workflow and --parent-ones-workflow ID selects the parent completion workflow. ONES direct subtasks may also complete their parent requirement. Example: mpcm task transition TASK-1 --credential SECRET --fence 1 --version VERSION --actor USER --from todo --to doing",
 		"task lease":                 "Acquire, inspect, renew, release or recover task leases. Claim returns a secret credential and fence; retain both for writes.",
 		"task lease get":             "Print the lease record. Example: mpcm task lease get TASK-1",
-		"task lease claim":           "Acquire a lease for a task in the selected active iteration. ONES requires its parent requirement to be 方案评审通过 or 研发中; after acquisition it moves 方案评审通过 to 研发中. If this update fails, the credential is still printed for recovery. Supply --owner; --ttl defaults to 1m. Returns credential, fence and expiry. Example: mpcm task lease claim TASK-1 --owner USER --ttl 5m",
+		"task lease claim":           "Acquire a lease for a task in the selected active iteration. ONES requires its parent requirement to be in the configured approved or development step (defaults: 方案评审通过 or 研发中); after acquisition it moves approved to development. If this update fails, the credential is still printed for recovery. Supply --owner; --ttl defaults to 1m. Returns credential, fence and expiry. Example: mpcm task lease claim TASK-1 --owner USER --ttl 5m",
 		"task lease renew":           "Renew using --owner, --credential and --fence from the current lease; --ttl defaults to 1m. Example: mpcm task lease renew TASK-1 --owner USER --credential SECRET --fence 1 --ttl 5m",
 		"task lease release":         "Release using --owner, --credential and --fence from the current lease. Example: mpcm task lease release TASK-1 --owner USER --credential SECRET --fence 1",
 		"task lease recover":         "Start recovery for an expired session. Supply --session, --actor, --reason and --confirm-stopped after checking the previous agent has stopped. Example: mpcm task lease recover TASK-1 --session SESSION --actor USER --reason REASON --confirm-stopped",
@@ -184,11 +201,21 @@ func providerHelp(out io.Writer, kind string, args []string) bool {
 	if named {
 		lookup = strings.TrimPrefix(key, "ones ")
 	}
-	if kind == "task" && !named && key != "info" {
+	if kind == "task" && !named && key != "info" && key != "check" {
 		return false
 	}
 	var help string
 	switch lookup {
+	case "check":
+		help = "Run a read-only self-check of the connected task provider. Reports problems and checks that cannot be verified. For ONES, --requirement ID also checks executable transitions from that requirement's current status; other states remain unverified. Use --formt-json for JSON. Example: mpcm provider task check --requirement REQUIREMENT_ID"
+	case "workflow":
+		help = "Configure ONES requirement workflow semantics. Commands: show, set-status, set-route. Settings are local to this provider connection. Run each command with --help."
+	case "workflow show":
+		help = "Show required semantic steps, their default and configured project status names, and routes. Example: mpcm provider task ones workflow show --formt-json"
+	case "workflow set-status":
+		help = "Map a semantic requirement step to a project status name. Steps: planning, design, approved, development, development_done. Saves local provider configuration, not ONES. Requires --step and --name. Example: mpcm provider task ones workflow set-status --step design --name '设计中'"
+	case "workflow set-route":
+		help = "Configure an ordered route between exact ONES status names. Requires --from and --to; repeat --via for intermediate status names in execution order. Omitting --via selects a direct transition. Each step must have exactly one executable workflow; failures may leave an intermediate status. Example: mpcm provider task ones workflow set-route --from '待规划' --to '评审通过' --via '设计中'"
 	case "info":
 		help = "Show the selected provider configuration. No arguments."
 	case "iteration":
@@ -205,7 +232,7 @@ func providerHelp(out io.Writer, kind string, args []string) bool {
 		}
 	case "requirement":
 		if kind == "task" {
-			help = "Commands: list --iteration ID (list requirements); approve --iteration ID (approve all iteration requirements)."
+			help = "Commands: list --iteration ID (list requirements); approve --iteration ID (approve all iteration requirements); reconcile --iteration ID --requirement ID (recheck direct subtasks and complete the requirement)."
 		}
 	case "requirement list":
 		if kind == "task" {
@@ -213,7 +240,11 @@ func providerHelp(out io.Writer, kind string, args []string) bool {
 		}
 	case "requirement approve":
 		if kind == "task" {
-			help = "Set all requirements in an ONES iteration to 方案评审通过. The iteration must be bound to an active local iteration. Results are reported per requirement; failures may leave partial changes and require reconciliation.\n\nOptions:\n      --iteration ID  ONES iteration ID (required)\n      --formt-json    Output JSON\n\nExample:\n  mpcm provider task ones requirement approve --iteration SPRINT_ID"
+			help = "Set all requirements in an ONES iteration to the configured approved step (default 方案评审通过). The iteration must be bound to an active local iteration. Results are reported per requirement; failures may leave partial changes and require reconciliation.\n\nOptions:\n      --iteration ID  ONES iteration ID (required)\n      --formt-json    Output JSON\n\nExample:\n  mpcm provider task ones requirement approve --iteration SPRINT_ID"
+		}
+	case "requirement reconcile":
+		if kind == "task" {
+			help = "Recheck every direct ONES subtask of a requirement; if all are complete, move it to the configured development_done status. Requires an active local iteration bound to --iteration ID and --requirement ID. Failures may leave prior writes; inspect the requirement and recover any retained iteration lock before retrying.\n\nExample:\n  mpcm provider task ones requirement reconcile --iteration SPRINT_ID --requirement REQUIREMENT_ID"
 		}
 	case "task":
 		if kind == "task" {
@@ -221,7 +252,7 @@ func providerHelp(out io.Writer, kind string, args []string) bool {
 		}
 	case "task create":
 		if kind == "task" {
-			help = "Create an ONES subtask under an existing requirement in the specified ONES iteration. The ONES iteration must be bound to an active local iteration; the requirement must belong to that project and iteration. This command writes to ONES under the iteration lock and moves the requirement to 方案设计中; on failure the created task ID is reported for reconciliation. Run mpcm task sync to import tasks into the CLI.\n\nOptions:\n      --iteration ID          ONES iteration ID (required)\n      --requirement ID        Parent requirement ID (required)\n      --title TEXT            Task title (required)\n      --description TEXT     Task description\n      --description-file FILE Description file, or - for stdin; exclusive with --description\n\nExample:\n  mpcm provider task ones task create --iteration SPRINT_ID --requirement REQ_ID --title 'Implement API'"
+			help = "Create an ONES subtask under an existing requirement in the specified ONES iteration. The ONES iteration must be bound to an active local iteration; the requirement must belong to that project and iteration. This command writes to ONES under the iteration lock and moves the requirement to the configured design step (default 方案设计中); on failure the created task ID is reported for reconciliation. Run mpcm task sync to import tasks into the CLI.\n\nOptions:\n      --iteration ID          ONES iteration ID (required)\n      --requirement ID        Parent requirement ID (required)\n      --title TEXT            Task title (required)\n      --description TEXT     Task description\n      --description-file FILE Description file, or - for stdin; exclusive with --description\n\nExample:\n  mpcm provider task ones task create --iteration SPRINT_ID --requirement REQ_ID --title 'Implement API'"
 		}
 	case "status":
 		if kind == "task" {

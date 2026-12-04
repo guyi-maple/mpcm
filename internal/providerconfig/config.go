@@ -2,6 +2,7 @@
 package providerconfig
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"mpcm/internal/yamltask"
 	"os"
 	"path/filepath"
+	"reflect"
 
 	"github.com/gofrs/flock"
 	"gopkg.in/yaml.v3"
@@ -72,6 +74,9 @@ func save(kind, name string, settings map[string]string) error {
 	if err != nil {
 		return err
 	}
+	if kind == "task" && name == "ones" && cfg.Task.Name == "ones" && cfg.Task.Settings["project"] == settings["project"] && cfg.Task.Settings["url"] == settings["url"] {
+		if workflow := cfg.Task.Settings["workflow_config"]; workflow != "" { settings["workflow_config"] = workflow }
+	}
 	v := Selection{Name: name, Settings: settings}
 	if kind == "task" {
 		cfg.Task = v
@@ -127,7 +132,11 @@ func (c Config) Resolve(s core.Service) (core.Service, error) {
 					}
 				}
 			}
-			s.Tasks = onestask.Provider{Client: onestask.HTTPClient{URL: settings["url"], TokenFile: settings["token_file"]}, ProjectID: settings["project"], IssueTypeID: settings["issue_type"], StatusMap: mapping}
+			workflow, err := onestask.ParseWorkflowConfig(settings["workflow_config"])
+			if err != nil {
+				return s, err
+			}
+			s.Tasks = onestask.Provider{Client: onestask.HTTPClient{URL: settings["url"], TokenFile: settings["token_file"]}, ProjectID: settings["project"], IssueTypeID: settings["issue_type"], StatusMap: mapping, Workflow: workflow}
 			s.TaskNamespace = "ones:" + settings["url"] + ":" + settings["project"]
 
 		default:
@@ -231,7 +240,62 @@ func command(ctx context.Context, kind, expected string, args []string, in io.Re
 	if settings == nil {
 		settings = map[string]string{"path": selection.Path}
 	}
+	if kind == "task" && selection.Name == "ones" && len(args) >= 2 && args[0] == "workflow" && (args[1] == "set-status" || args[1] == "set-route") {
+		updated := make(map[string]string, len(settings))
+		for key, value := range settings {
+			updated[key] = value
+		}
+		var result bytes.Buffer
+		if err := handler.command(ctx, args, updated, in, &result); err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(updated, settings) {
+			if err := updateONESWorkflow(selection, updated["workflow_config"]); err != nil {
+				return err
+			}
+		}
+		_, err := io.Copy(out, &result)
+		return err
+	}
 	return handler.command(ctx, args, settings, in, out)
+}
+
+// 配置更新持锁并检查连接未变，避免覆盖并发切换的 Provider 或其他设置。
+func updateONESWorkflow(original Selection, workflow string) error {
+	path := Path()
+	lock := flock.New(path + ".lock")
+	if err := lock.Lock(); err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	cfg, err := Load()
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(cfg.Task, original) {
+		return errors.New("task provider configuration changed; retry workflow update")
+	}
+	if cfg.Task.Settings == nil {
+		cfg.Task.Settings = map[string]string{}
+	}
+	cfg.Task.Settings["workflow_config"] = workflow
+	b, err := yaml.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".providers-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // SetCurrentIteration updates the selected iteration while preserving provider selections.

@@ -20,9 +20,12 @@ type Provider struct {
 	Client                 Client
 	ProjectID, IssueTypeID string
 	StatusMap              map[string]string
+	Workflow               WorkflowConfig
 }
 
 var _ core.TaskProvider = Provider{}
+
+func (Provider) SupportsWorkflowSelection() {}
 
 type detail struct {
 	ID              string `json:"id"`
@@ -41,7 +44,8 @@ type detail struct {
 	IssueType struct {
 		ID string `json:"id"`
 	} `json:"issueType"`
-	Status struct {
+	SubIssueCount *int `json:"subIssueCount"`
+	Status        struct {
 		ID       string `json:"id"`
 		Name     string `json:"name"`
 		Category string `json:"category"`
@@ -49,9 +53,11 @@ type detail struct {
 	ServerUpdateStamp json.Number `json:"serverUpdateStamp"`
 }
 type detailResult struct {
-	Result  string `json:"result"`
-	Message string `json:"message"`
-	Data    detail `json:"data"`
+	Result    string `json:"result"`
+	Message   string `json:"message"`
+	ErrorMsg  string `json:"errorMsg"`
+	ErrorCode string `json:"errorCode"`
+	Data      detail `json:"data"`
 }
 
 func check(result, message string) error {
@@ -69,7 +75,10 @@ func (p Provider) Get(ctx context.Context, id string) (core.Task, error) {
 		return core.Task{}, err
 	}
 	if err := check(r.Result, r.Message); err != nil {
-		return core.Task{}, err
+		if r.ErrorMsg != "" || r.ErrorCode != "" {
+			return core.Task{}, fmt.Errorf("ONES task %q: %s (%s)", id, r.ErrorMsg, r.ErrorCode)
+		}
+		return core.Task{}, fmt.Errorf("ONES task %q: %w", id, err)
 	}
 	if r.Data.ID != id || r.Data.ServerUpdateStamp == "" {
 		return core.Task{}, errors.New("ONES returned incomplete task or version")
@@ -255,12 +264,12 @@ func (p Provider) UpdateStatus(ctx context.Context, tr core.Transition) (core.Ta
 		if !ok || !core.ValidTaskStatus(target) {
 			return core.Task{}, core.NotApplied(fmt.Errorf("unmapped ONES workflow target %q; reconnect with --status-map %s=todo|doing|done", w.End, w.End))
 		}
-		if target == tr.To {
+		if target == tr.To && (tr.WorkflowID == "" || w.ID == tr.WorkflowID) {
 			matches = append(matches, w.ID)
 		}
 	}
 	if len(matches) != 1 {
-		return core.Task{}, core.NotApplied(fmt.Errorf("expected one matching workflow for unified status %q; found %s", tr.To, strconv.Itoa(len(matches))))
+		return core.Task{}, core.NotApplied(fmt.Errorf("expected one matching workflow for unified status %q; found %s (IDs: %s); use --ones-workflow to select one", tr.To, strconv.Itoa(len(matches)), strings.Join(matches, ", ")))
 	}
 	originalStatus := current.ProviderStatus
 	// Re-read after workflow discovery to narrow the check-to-write interval.
@@ -281,7 +290,19 @@ func (p Provider) UpdateStatus(ctx context.Context, tr core.Transition) (core.Ta
 	if err = check(result.Result, result.Message); err != nil {
 		return core.Task{}, err
 	}
-	return p.Get(ctx, tr.TaskID)
+	completed, err := p.Get(ctx, tr.TaskID)
+	if err != nil {
+		return core.Task{}, fmt.Errorf("ONES task %q workflow executed but verification failed; reconcile before retrying: %w", tr.TaskID, err)
+	}
+	if completed.Status != tr.To {
+		return core.Task{}, fmt.Errorf("ONES task %q workflow executed but status is %q, expected %q; reconcile before retrying", tr.TaskID, completed.Status, tr.To)
+	}
+	if tr.To == core.StatusDone && completed.ParentID != "" {
+		if err := p.completeRequirementIfReady(ctx, completed.ParentID, completed.ID); err != nil {
+			return core.Task{}, fmt.Errorf("ONES task %q completed, but checking or completing parent %q failed; inspect task and requirement, recover retained locks, then use provider task ones requirement reconcile --iteration %s --requirement %s: %w", completed.ID, completed.ParentID, completed.ProviderIterationID, completed.ParentID, err)
+		}
+	}
+	return completed, nil
 }
 
 // ArchiveTasks verifies completion; ONES tasks are retained unchanged.

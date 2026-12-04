@@ -25,6 +25,26 @@ type state struct {
 }
 type store struct{ path string }
 type tasks struct{ *store }
+
+func (t tasks) ListDirectChildren(ctx context.Context, parent string) ([]core.Task, error) {
+	all, err := t.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	children := []core.Task{}
+	for _, item := range all {
+		if item.ParentID == parent {
+			children = append(children, item)
+		}
+	}
+	return children, nil
+}
+
+func (t tasks) SelfCheck(ctx context.Context) (core.TaskProviderCheck, error) {
+	_, err := t.List(ctx)
+	return core.TaskProviderCheck{Provider: "test", Issues: []string{}, Unverified: []string{}}, err
+}
+
 type designs struct{ *store }
 
 // New initializes the test repository under a cross-process lock.

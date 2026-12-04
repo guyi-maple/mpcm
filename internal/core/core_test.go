@@ -23,6 +23,10 @@ func (d *designStub) PutReferences(_ context.Context, _, _ string, refs []string
 
 type taskStub struct{ t Task }
 
+func (*taskStub) SelfCheck(context.Context) (TaskProviderCheck, error) {
+	return TaskProviderCheck{}, nil
+}
+
 func (s *taskStub) List(context.Context) ([]Task, error)           { return []Task{s.t}, nil }
 func (s *taskStub) Get(context.Context, string) (Task, error)      { return s.t, nil }
 func (s *taskStub) Create(_ context.Context, t Task) (Task, error) { s.t = t; return t, nil }

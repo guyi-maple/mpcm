@@ -216,3 +216,28 @@ func TestCreateSendsParentAndDetectsMismatch(t *testing.T) {
 		t.Fatalf("missing mismatch information: %v", err)
 	}
 }
+
+type deniedClient struct{}
+
+func (deniedClient) Call(_ context.Context, _ string, _ any, out any) error {
+	return json.Unmarshal([]byte(`{"result":"FAIL","errorCode":"AccessDenied","errorMsg":"AccessDenied task"}`), out)
+}
+func TestGetReportsONESAccessFailure(t *testing.T) {
+	_, err := (Provider{Client: deniedClient{}}).Get(context.Background(), "missing")
+	if err == nil || !strings.Contains(err.Error(), "missing") || !strings.Contains(err.Error(), "AccessDenied task") {
+		t.Fatalf("error = %v", err)
+	}
+}
+func TestExplicitWorkflowSelection(t *testing.T) {
+	for _, tc := range []struct {
+		id string
+		ok bool
+	}{{"w", true}, {"invalid", false}, {"", false}} {
+		f := &mappedWorkflowClient{statusID: "initial", category: "to_do", workflow: []map[string]string{{"id": "w", "start": "initial", "end": "work"}, {"id": "o", "start": "initial", "end": "other"}}}
+		p := Provider{Client: f, StatusMap: map[string]string{"work": "doing", "other": "doing"}}
+		_, err := p.UpdateStatus(context.Background(), core.Transition{TaskID: "id", ExpectedVersion: "1", From: "todo", To: "doing", WorkflowID: tc.id})
+		if (err == nil) != tc.ok {
+			t.Fatalf("workflow %q: %v", tc.id, err)
+		}
+	}
+}

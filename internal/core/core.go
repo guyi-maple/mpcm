@@ -49,20 +49,40 @@ type Transition struct {
 	Actor           string `json:"actor"`
 	From            string `json:"from"`
 	To              string `json:"to"`
+	WorkflowID      string `json:"workflowId,omitempty"`
 }
 
 // TaskProvider 管理任务；ParentID 表示单个直接上级，创建时确定且允许任意深度。
 // 状态必须映射到 todo、doing、done，版本由后端维护。设计引用由 CLI 独立存储。
 type TaskProvider interface {
+	SelfCheck(context.Context) (TaskProviderCheck, error)
 	List(context.Context) ([]Task, error)
 	Get(context.Context, string) (Task, error)
 	Create(context.Context, Task) (Task, error)
 	UpdateStatus(context.Context, Transition) (Task, error)
 }
 
+// TaskProviderCheck 区分已发现的问题与无法只读验证的事项。
+type TaskProviderCheck struct {
+	Provider   string   `json:"provider"`
+	Checked    []string `json:"checked,omitempty"`
+	Issues     []string `json:"issues"`
+	Unverified []string `json:"unverified"`
+}
+
 // TaskCompletionProvider reports whether a task maps to StatusDone.
 type TaskCompletionProvider interface {
 	IsTaskComplete(context.Context, string) (bool, error)
+}
+
+// TaskChildrenProvider 返回后端中完整的直接子任务，不能只返回本地迭代成员。
+type TaskChildrenProvider interface {
+	ListDirectChildren(context.Context, string) ([]Task, error)
+}
+
+// ExternalParentProvider 区分 Provider 外部父项（如 ONES 需求）与未同步的普通任务。
+type ExternalParentProvider interface {
+	IsExternalParent(context.Context, string) (bool, error)
 }
 
 func (s Service) EnsureTaskMutable(ctx context.Context, id string) error {

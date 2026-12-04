@@ -97,7 +97,7 @@ func (p Provider) setRequirementStatusFrom(ctx context.Context, id, target, expe
 }
 
 func (p Provider) ApproveCarrierRequirement(ctx context.Context, id string) error {
-	return p.setRequirementStatus(ctx, id, "方案评审通过")
+	return p.transitionRequirement(ctx, id, p.workflowName("approved"))
 }
 
 // 复用已保存的承载需求时不能把已开始研发的需求回退到评审通过。
@@ -116,7 +116,7 @@ func (p Provider) CheckCarrierRequirement(ctx context.Context, id string) error 
 	if r.Data.ID != id || r.Data.Project.ID != p.ProjectID || r.Data.IssueType.ID != typ {
 		return fmt.Errorf("invalid carrier requirement %q", id)
 	}
-	if r.Data.Status.Name != "方案评审通过" && r.Data.Status.Name != "研发中" {
+	if r.Data.Status.Name != p.workflowName("approved") && r.Data.Status.Name != p.workflowName("development") {
 		return fmt.Errorf("carrier requirement %q status %q requires reconciliation before reuse", id, r.Data.Status.Name)
 	}
 	return nil
@@ -131,24 +131,39 @@ func (p Provider) CheckClaimRequirement(ctx context.Context, taskID string) (str
 	if task.ParentID == "" {
 		return "", fmt.Errorf("task %q has no parent requirement", taskID)
 	}
-	var r detailResult
-	if err = p.Client.Call(ctx, "get_issue_details", map[string]any{"issueID": task.ParentID}, &r); err != nil {
-		return "", err
-	}
-	if err = check(r.Result, r.Message); err != nil {
-		return "", err
-	}
 	typ, err := p.issueTypeByName(ctx, "需求")
 	if err != nil {
 		return "", err
 	}
-	if r.Data.ID != task.ParentID || r.Data.Project.ID != p.ProjectID || r.Data.IssueType.ID != typ || r.Data.Status.ID == "" {
-		return "", fmt.Errorf("invalid parent requirement %q", task.ParentID)
+	id := task.ParentID
+	seen := map[string]bool{taskID: true}
+	for id != "" {
+		if seen[id] {
+			return "", fmt.Errorf("cycle in ONES task hierarchy at %q", id)
+		}
+		seen[id] = true
+		var r detailResult
+		if err = p.Client.Call(ctx, "get_issue_details", map[string]any{"issueID": id}, &r); err != nil {
+			return "", err
+		}
+		if err = check(r.Result, r.Message); err != nil {
+			return "", err
+		}
+		if r.Data.ID != id || r.Data.Project.ID != p.ProjectID || r.Data.Status.ID == "" {
+			return "", fmt.Errorf("invalid ONES ancestor %q", id)
+		}
+		if r.Data.IssueType.ID == typ {
+			if r.Data.Status.Name != p.workflowName("approved") && r.Data.Status.Name != p.workflowName("development") {
+				return "", fmt.Errorf("requirement %q status %q does not allow claiming", id, r.Data.Status.Name)
+			}
+			return id, nil
+		}
+		if r.Data.IssueType.ID != p.IssueTypeID {
+			return "", fmt.Errorf("ancestor %q is neither a task nor a requirement", id)
+		}
+		id = r.Data.Parent.ID
 	}
-	if r.Data.Status.Name != "方案评审通过" && r.Data.Status.Name != "研发中" {
-		return "", fmt.Errorf("requirement %q status %q does not allow claiming", task.ParentID, r.Data.Status.Name)
-	}
-	return task.ParentID, nil
+	return "", fmt.Errorf("task %q has no ancestor requirement", taskID)
 }
 func (p Provider) AfterClaimRequirement(ctx context.Context, taskID string) error {
 	id, err := p.CheckClaimRequirement(ctx, taskID)
@@ -165,17 +180,38 @@ func (p Provider) AfterClaimRequirement(ctx context.Context, taskID string) erro
 	if r.Data.ID != id {
 		return fmt.Errorf("incomplete requirement %q", id)
 	}
-	if r.Data.Status.Name == "研发中" {
+	if r.Data.Status.Name == p.workflowName("development") {
 		return nil
 	}
-	if r.Data.Status.Name != "方案评审通过" {
+	if r.Data.Status.Name != p.workflowName("approved") {
 		return fmt.Errorf("requirement %q status changed to %q", id, r.Data.Status.Name)
 	}
-	return p.setRequirementStatusFrom(ctx, id, "研发中", "方案评审通过")
+	return p.transitionRequirementFrom(ctx, id, p.workflowName("development"), p.workflowName("approved"))
 }
 
 // requirementStatusID 拒绝缺失或重名的项目状态。
 func (p Provider) requirementStatusID(ctx context.Context, target string) (string, error) {
+	statuses, err := p.projectStatuses(ctx)
+	if err != nil {
+		return "", err
+	}
+	ids := []string{}
+	for _, s := range statuses {
+		if s.Name == target && s.ID != "" {
+			ids = append(ids, s.ID)
+		}
+	}
+	if len(ids) != 1 {
+		return "", fmt.Errorf("expected one ONES status named %q; found %d", target, len(ids))
+	}
+	return ids[0], nil
+}
+
+// projectStatuses 一次读取项目状态，区分查询失败与状态缺失。
+func (p Provider) projectStatuses(ctx context.Context) ([]struct {
+	ID   string `json:"uuid"`
+	Name string `json:"name"`
+}, error) {
 	var statuses struct {
 		Result  string `json:"result"`
 		Message string `json:"message"`
@@ -185,19 +221,10 @@ func (p Provider) requirementStatusID(ctx context.Context, target string) (strin
 		} `json:"data"`
 	}
 	if err := p.Client.Call(ctx, "get_issue_status", map[string]any{"projectID": p.ProjectID}, &statuses); err != nil {
-		return "", err
+		return nil, err
 	}
 	if err := check(statuses.Result, statuses.Message); err != nil {
-		return "", err
+		return nil, err
 	}
-	ids := []string{}
-	for _, s := range statuses.Data {
-		if s.Name == target && s.ID != "" {
-			ids = append(ids, s.ID)
-		}
-	}
-	if len(ids) != 1 {
-		return "", fmt.Errorf("expected one ONES status named %q; found %d", target, len(ids))
-	}
-	return ids[0], nil
+	return statuses.Data, nil
 }
