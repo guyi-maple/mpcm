@@ -49,22 +49,27 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	root.AddCommand(providers)
 	for _, kind := range []string{"task", "coordination"} {
 		kind := kind
-		group := &cobra.Command{Use: kind}
-		providers.AddCommand(group)
-		connect := &cobra.Command{Use: "connect NAME [provider options]", DisableFlagParsing: true, Args: cobra.MinimumNArgs(1), Annotations: map[string]string{"provider-connect": "true"}, RunE: func(c *cobra.Command, a []string) error {
-			if a[0] == "--help" || a[0] == "-h" {
-				return c.Help()
-			}
-			if err := providerconfig.Connect(c.Context(), kind, a[0], a[1:], in, out); err != nil {
-				if errors.Is(err, flag.ErrHelp) {
-					return nil
+		group := &cobra.Command{Use: kind + " [command]", DisableFlagParsing: true, Annotations: map[string]string{"provider-connect": "true"}, RunE: func(c *cobra.Command, args []string) error {
+			if len(args) > 0 && args[0] == "connect" {
+				if len(args) < 2 {
+					return fmt.Errorf("usage: mpcm provider %s connect NAME [provider options]", kind)
 				}
+				if args[1] == "--help" || args[1] == "-h" {
+					_, err := fmt.Fprintf(out, "Usage: mpcm provider %s connect NAME [provider options]\n", kind)
+					return err
+				}
+				if err := providerconfig.Connect(c.Context(), kind, args[1], args[2:], in, out); err != nil {
+					if errors.Is(err, flag.ErrHelp) {
+						return nil
+					}
+					return err
+				}
+				_, err := fmt.Fprintf(out, "%s provider connected: %s\n", kind, args[1])
 				return err
 			}
-			_, err := fmt.Fprintf(out, "%s provider connected: %s\n", kind, a[0])
-			return err
+			return providerconfig.Command(c.Context(), kind, args, in, out)
 		}}
-		group.AddCommand(connect)
+		providers.AddCommand(group)
 	}
 	// 长文本从文件或标准输入读取，短参数由 Shell 直接传递。
 	read := func(path string) (string, error) {

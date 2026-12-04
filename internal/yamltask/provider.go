@@ -22,12 +22,11 @@ type Provider struct{ Path string }
 var _ core.TaskProvider = Provider{}
 
 type task struct {
-	ID          string   `yaml:"id"`
-	Title       string   `yaml:"title"`
-	Description string   `yaml:"description"`
-	Status      string   `yaml:"status"`
-	Version     string   `yaml:"version"`
-	DesignRefs  []string `yaml:"design_refs,omitempty"`
+	ID          string `yaml:"id"`
+	Title       string `yaml:"title"`
+	Description string `yaml:"description"`
+	Status      string `yaml:"status"`
+	Version     string `yaml:"version"`
 }
 type document struct {
 	Next  uint64 `yaml:"next_id"`
@@ -35,7 +34,7 @@ type document struct {
 }
 
 func asCore(t task) core.Task {
-	return core.Task{ID: t.ID, Title: t.Title, Description: t.Description, Status: t.Status, Version: t.Version, DesignRefs: t.DesignRefs}
+	return core.Task{ID: t.ID, Title: t.Title, Description: t.Description, Status: t.Status, Version: t.Version}
 }
 func (p Provider) access(ctx context.Context, write bool, fn func(*document) error) error {
 	if p.Path == "" {
@@ -150,7 +149,7 @@ func (p Provider) Create(ctx context.Context, v core.Task) (out core.Task, err e
 			}
 			id := strconv.FormatUint(d.Next, 10)
 			if _, e := lookup(d, id); e != nil {
-				t := task{ID: id, Title: v.Title, Description: v.Description, Status: "todo", Version: "1", DesignRefs: v.DesignRefs}
+				t := task{ID: id, Title: v.Title, Description: v.Description, Status: "todo", Version: "1"}
 				d.Tasks = append(d.Tasks, t)
 				out = asCore(t)
 				return nil
@@ -166,24 +165,6 @@ func bump(t *task) error {
 	}
 	t.Version = strconv.FormatUint(n+1, 10)
 	return nil
-}
-func (p Provider) SetDesignRefs(ctx context.Context, id, version string, refs []string) (out core.Task, err error) {
-	err = p.access(ctx, true, func(d *document) error {
-		t, e := lookup(d, id)
-		if e != nil {
-			return e
-		}
-		if t.Version != version {
-			return errors.New("version conflict")
-		}
-		if e = bump(t); e != nil {
-			return e
-		}
-		t.DesignRefs = append([]string(nil), refs...)
-		out = asCore(*t)
-		return nil
-	})
-	return
 }
 func (p Provider) UpdateStatus(ctx context.Context, tr core.Transition) (out core.Task, err error) {
 	err = p.access(ctx, true, func(d *document) error {

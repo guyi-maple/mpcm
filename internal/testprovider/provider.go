@@ -14,6 +14,7 @@ import (
 
 	"github.com/gofrs/flock"
 	"mpcm/internal/core"
+	"mpcm/internal/designrefs"
 	"mpcm/internal/gitcoordination"
 )
 
@@ -48,7 +49,7 @@ func New(path string) (core.Service, error) {
 		return core.Service{}, fmt.Errorf("invalid test coordination repository: %w: %s", err, out)
 	}
 	s := &store{path: path}
-	return core.Service{Tasks: tasks{s}, Coordination: gitcoordination.Provider{Repo: repo}, Designs: designs{s}}, nil
+	return core.Service{Tasks: tasks{s}, Coordination: gitcoordination.Provider{Repo: repo}, Designs: designs{s}, References: designrefs.Store{Path: path + ".refs.yaml"}, TaskNamespace: "test:" + path}, nil
 }
 func (s *store) withState(ctx context.Context, write bool, fn func(*state) error) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
@@ -136,23 +137,6 @@ func (t tasks) Create(c context.Context, v core.Task) (core.Task, error) {
 		return nil
 	})
 	return v, err
-}
-func (t tasks) SetDesignRefs(c context.Context, id, version string, refs []string) (v core.Task, err error) {
-	err = t.withState(c, true, func(s *state) error {
-		var ok bool
-		v, ok = s.Tasks[id]
-		if !ok {
-			return fmt.Errorf("task %q not found", id)
-		}
-		if v.Version != version {
-			return errors.New("version conflict")
-		}
-		v.DesignRefs = refs
-		bump(&v)
-		s.Tasks[id] = v
-		return nil
-	})
-	return
 }
 func bump(t *core.Task) { n, _ := strconv.Atoi(t.Version); t.Version = strconv.Itoa(n + 1) }
 

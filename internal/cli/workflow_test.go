@@ -43,12 +43,12 @@ func TestWorkflow(t *testing.T) {
 	}
 	fence := fmt.Sprint(lease.Fence)
 	run("", "task", "refs", "1", "--version", "1", "--ref", "api", "--credential", lease.Credential, "--fence", fence)
-	run("", "task", "transition", "1", "--actor", "agent", "--version", "2", "--from", "todo", "--to", "doing", "--credential", lease.Credential, "--fence", fence)
+	run("", "task", "transition", "1", "--actor", "agent", "--version", "1", "--from", "todo", "--to", "doing", "--credential", lease.Credential, "--fence", fence)
 	result := string(run("", "task", "context", "1"))
 	if !strings.Contains(result, "overall") || !strings.Contains(result, "details") {
 		t.Fatal(result)
 	}
-	run("", "task", "transition", "1", "--actor", "agent", "--version", "3", "--from", "doing", "--to", "done", "--credential", lease.Credential, "--fence", fence)
+	run("", "task", "transition", "1", "--actor", "agent", "--version", "2", "--from", "doing", "--to", "done", "--credential", lease.Credential, "--fence", fence)
 	if result = string(run("", "task", "get", "1")); !strings.Contains(result, "status: done") {
 		t.Fatal(result)
 	}
@@ -171,5 +171,86 @@ func TestProviderConnectPromptsAndKeepsPreviousOnFailure(t *testing.T) {
 	code, _, _ = run("", "provider", "task", "connect", "yaml", "--unknown", "value")
 	if code == 0 {
 		t.Fatal("unknown provider option accepted")
+	}
+}
+
+func TestProviderSpecificCommandsAndHelp(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "config.yaml"))
+	run := func(args ...string) (int, string, string) {
+		var out, stderr bytes.Buffer
+		code := ExecuteWithService(args, strings.NewReader(""), &out, &stderr, core.Service{})
+		return code, out.String(), stderr.String()
+	}
+	if code, _, _ := run("provider", "task", "info"); code == 0 {
+		t.Fatal("unconfigured provider accepted")
+	}
+	if code, out, err := run("provider", "task", "connect", "yaml", "--help"); code != 0 || !strings.Contains(out, "path") {
+		t.Fatalf("provider connect help: %d %q %q", code, out, err)
+	}
+	path := filepath.Join(dir, "tasks.yaml")
+	if code, _, err := run("provider", "task", "connect", "yaml", "--path", path); code != 0 {
+		t.Fatal(err)
+	}
+	if code, out, err := run("provider", "task", "--help"); code != 0 || !strings.Contains(out, "YAML task provider") {
+		t.Fatalf("provider help: %d %q %q", code, out, err)
+	}
+	if code, out, err := run("provider", "task", "info"); code != 0 || !strings.Contains(out, path) {
+		t.Fatalf("provider info: %d %q %q", code, out, err)
+	}
+	if code, out, err := run("provider", "task", "info", "--help"); code != 0 || !strings.Contains(out, "Usage:") {
+		t.Fatalf("command help: %d %q %q", code, out, err)
+	}
+	if code, _, _ := run("provider", "task", "unknown"); code == 0 {
+		t.Fatal("unknown command accepted")
+	}
+	repo := filepath.Join(dir, "coord.git")
+	if out, err := exec.Command("git", "init", "--bare", repo).CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	if code, _, err := run("provider", "coordination", "connect", "git", "--path", repo); code != 0 {
+		t.Fatal(err)
+	}
+	if code, out, err := run("provider", "coordination", "info"); code != 0 || !strings.Contains(out, repo) {
+		t.Fatalf("git info: %d %q %q", code, out, err)
+	}
+}
+
+func TestConfiguredDesignReferences(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "settings", "providers.yaml"))
+	repo := filepath.Join(dir, "coord.git")
+	if out, err := exec.Command("git", "init", "--bare", repo).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	run := func(input string, want int, args ...string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		code := ExecuteWithService(args, strings.NewReader(input), &out, &stderr, core.Service{})
+		if code != want {
+			t.Fatalf("%v: %s", args, stderr.String())
+		}
+		return out.String()
+	}
+	run("", 0, "provider", "task", "connect", "yaml", "--path", filepath.Join(dir, "tasks.yaml"))
+	run("", 0, "provider", "coordination", "connect", "git", "--path", repo)
+	section := filepath.Join(dir, "api.txt")
+	if err := os.WriteFile(section, []byte("API details"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run("Overview", 0, "design", "put", "--overview", "-", "--section", "api="+section)
+	run("", 0, "task", "create", "--title", "task")
+	var lease struct {
+		Credential string `json:"credential"`
+		Fence      uint64 `json:"fence"`
+	}
+	if err := json.Unmarshal([]byte(run("", 0, "task", "lease", "claim", "1", "--owner", "a")), &lease); err != nil {
+		t.Fatal(err)
+	}
+	run("", 1, "task", "refs", "1", "--version", "1", "--ref", "api", "--credential", "wrong", "--fence", fmt.Sprint(lease.Fence))
+	run("", 0, "task", "refs", "1", "--version", "1", "--ref", "api", "--credential", lease.Credential, "--fence", fmt.Sprint(lease.Fence))
+	got := run("", 0, "task", "context", "1")
+	if !strings.Contains(got, "API details") || !strings.Contains(got, "Overview") {
+		t.Fatal(got)
 	}
 }

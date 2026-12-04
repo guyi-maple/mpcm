@@ -21,22 +21,15 @@ func TestTaskLifecycle(t *testing.T) {
 	if v.ID != "1" || v.Status != "todo" || v.Version != "1" {
 		t.Fatalf("%+v", v)
 	}
-	if _, err = p.SetDesignRefs(ctx, v.ID, "wrong", []string{"api"}); err == nil {
-		t.Fatal("accepted stale version")
-	}
-	v, err = p.SetDesignRefs(ctx, v.ID, v.Version, []string{"api"})
-	if err != nil {
-		t.Fatal(err)
-	}
 	v, err = p.UpdateStatus(ctx, core.Transition{TaskID: v.ID, ExpectedVersion: v.Version, From: "todo", To: "doing"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Version != "3" || v.Status != "doing" {
+	if v.Version != "2" || v.Status != "doing" {
 		t.Fatalf("%+v", v)
 	}
 	found, err := (Provider{Path: path}).Get(ctx, v.ID)
-	if err != nil || len(found.DesignRefs) != 1 || found.Description != "details" {
+	if err != nil || found.Description != "details" {
 		t.Fatalf("%+v %v", found, err)
 	}
 }

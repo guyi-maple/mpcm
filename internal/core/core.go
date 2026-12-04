@@ -35,12 +35,11 @@ type Transition struct {
 	To              string `json:"to"`
 }
 
-// TaskProvider 管理任务及设计引用，版本由后端维护。
+// TaskProvider 管理任务，版本由后端维护；设计引用由 CLI 独立存储。
 type TaskProvider interface {
 	List(context.Context) ([]Task, error)
 	Get(context.Context, string) (Task, error)
 	Create(context.Context, Task) (Task, error)
-	SetDesignRefs(context.Context, string, string, []string) (Task, error)
 	UpdateStatus(context.Context, Transition) (Task, error)
 }
 
@@ -75,28 +74,60 @@ type CoordinationProvider interface {
 	EndWrite(context.Context, string, string, bool) (LeaseRecord, error)
 }
 
+// ReferenceStore persists task-to-section associations independently of task backends.
+type ReferenceStore interface {
+	Get(context.Context, string, string) ([]string, bool, error)
+	Put(context.Context, string, string, []string) error
+}
+
 // DesignStore 存取整体设计及稳定章节 ID。
 type DesignStore interface {
 	Get(context.Context) (Design, error)
 	Put(context.Context, Design) error
 }
 type Service struct {
-	Tasks        TaskProvider
-	Coordination CoordinationProvider
-	Designs      DesignStore
+	Tasks         TaskProvider
+	Coordination  CoordinationProvider
+	Designs       DesignStore
+	References    ReferenceStore
+	TaskNamespace string
 }
 
 func (s Service) List(c context.Context) ([]Task, error) {
 	if s.Tasks == nil {
 		return nil, ErrNotConfigured
 	}
-	return s.Tasks.List(c)
+	tasks, err := s.Tasks.List(c)
+	if err != nil {
+		return nil, err
+	}
+	if s.References != nil {
+		for i := range tasks {
+			refs, _, e := s.References.Get(c, s.TaskNamespace, tasks[i].ID)
+			if e != nil {
+				return nil, e
+			}
+			tasks[i].DesignRefs = refs
+		}
+	}
+	return tasks, nil
 }
 func (s Service) Get(c context.Context, id string) (Task, error) {
 	if s.Tasks == nil {
 		return Task{}, ErrNotConfigured
 	}
-	return s.Tasks.Get(c, id)
+	t, err := s.Tasks.Get(c, id)
+	if err != nil {
+		return t, err
+	}
+	if s.References != nil {
+		refs, _, e := s.References.Get(c, s.TaskNamespace, id)
+		if e != nil {
+			return Task{}, e
+		}
+		t.DesignRefs = refs
+	}
+	return t, nil
 }
 func (s Service) Create(c context.Context, t Task) (Task, error) {
 	if s.Tasks == nil {
@@ -138,13 +169,29 @@ func (s Service) SetRefs(c context.Context, id, version string, refs []string, c
 			return Task{}, fmt.Errorf("design section %q not found", r)
 		}
 	}
-	return s.write(c, id, credential, token, func() (Task, error) { return s.Tasks.SetDesignRefs(c, id, version, refs) })
+	if s.References == nil || s.TaskNamespace == "" {
+		return Task{}, ErrNotConfigured
+	}
+	return s.write(c, id, credential, token, func() (Task, error) {
+		t, err := s.Tasks.Get(c, id)
+		if err != nil {
+			return Task{}, err
+		}
+		if t.Version != version {
+			return Task{}, errors.New("version conflict")
+		}
+		if err = s.References.Put(c, s.TaskNamespace, id, refs); err != nil {
+			return Task{}, err
+		}
+		t.DesignRefs = refs
+		return t, nil
+	})
 }
 func (s Service) Context(c context.Context, id string) (TaskContext, error) {
 	if s.Tasks == nil || s.Designs == nil {
 		return TaskContext{}, ErrNotConfigured
 	}
-	t, e := s.Tasks.Get(c, id)
+	t, e := s.Get(c, id)
 	if e != nil {
 		return TaskContext{}, e
 	}

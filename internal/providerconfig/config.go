@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io"
 	"mpcm/internal/core"
+	"mpcm/internal/designrefs"
+	"mpcm/internal/designstore"
 	"mpcm/internal/gitcoordination"
+	"mpcm/internal/onestask"
 	"mpcm/internal/yamltask"
 	"os"
 	"path/filepath"
@@ -94,10 +97,21 @@ func save(kind, name string, settings map[string]string) error {
 
 // Resolve assembles the common interfaces for configured implementations.
 func (c Config) Resolve(s core.Service) (core.Service, error) {
+	if s.Designs == nil {
+		s.Designs = designstore.Store{Path: filepath.Join(filepath.Dir(Path()), "design.yaml")}
+	}
 	if c.Task.Name != "" {
 		switch c.Task.Name {
 		case "yaml":
 			s.Tasks = yamltask.Provider{Path: settingPath(c.Task)}
+			s.TaskNamespace = "yaml:" + settingPath(c.Task)
+			s.References = designrefs.Store{Path: filepath.Join(filepath.Dir(Path()), "designrefs.yaml")}
+		case "ones":
+			settings := c.Task.Settings
+			s.Tasks = onestask.Provider{Client: onestask.HTTPClient{URL: settings["url"], TokenFile: settings["token_file"]}, ProjectID: settings["project"], IssueTypeID: settings["issue_type"]}
+			s.TaskNamespace = "ones:" + settings["url"] + ":" + settings["project"]
+			s.References = designrefs.Store{Path: filepath.Join(filepath.Dir(Path()), "designrefs.yaml")}
+
 		default:
 			return s, fmt.Errorf("unknown task provider %q", c.Task.Name)
 		}
@@ -119,21 +133,55 @@ func settingPath(s Selection) string {
 	return s.Path
 }
 
-// Connect delegates parameter collection and validation to the named provider,
-// then saves its returned settings only after it succeeds.
+// providerCommands groups the connection and custom command handlers owned by a provider.
+type providerCommands struct {
+	connect func(context.Context, []string, io.Reader, io.Writer) (map[string]string, error)
+	command func(context.Context, []string, map[string]string, io.Reader, io.Writer) error
+}
+
+var commands = map[string]map[string]providerCommands{
+	"task":         {"yaml": {yamltask.Connect, yamltask.Command}, "ones": {onestask.Connect, onestask.Command}},
+	"coordination": {"git": {gitcoordination.Connect, gitcoordination.Command}},
+}
+
+// Connect delegates setup to the requested provider and persists its result.
 func Connect(ctx context.Context, kind, name string, args []string, in io.Reader, out io.Writer) error {
-	var settings map[string]string
-	var err error
-	switch {
-	case kind == "task" && name == "yaml":
-		settings, err = yamltask.Connect(ctx, args, in, out)
-	case kind == "coordination" && name == "git":
-		settings, err = gitcoordination.Connect(ctx, args, in, out)
-	default:
+	handler, ok := commands[kind][name]
+	if !ok {
 		return fmt.Errorf("unsupported %s provider %q", kind, name)
 	}
+	settings, err := handler.connect(ctx, args, in, out)
 	if err != nil {
 		return err
 	}
 	return save(kind, name, settings)
+}
+
+// Command dispatches provider-specific commands to the currently connected provider.
+func Command(ctx context.Context, kind string, args []string, in io.Reader, out io.Writer) error {
+	cfg, err := Load()
+	if err != nil {
+		return err
+	}
+	var selection Selection
+	switch kind {
+	case "task":
+		selection = cfg.Task
+	case "coordination":
+		selection = cfg.Coordination
+	default:
+		return fmt.Errorf("unknown provider type %q", kind)
+	}
+	if selection.Name == "" {
+		return fmt.Errorf("%s provider not connected", kind)
+	}
+	handler, ok := commands[kind][selection.Name]
+	if !ok {
+		return fmt.Errorf("unknown %s provider %q", kind, selection.Name)
+	}
+	settings := selection.Settings
+	if settings == nil {
+		settings = map[string]string{"path": selection.Path}
+	}
+	return handler.command(ctx, args, settings, in, out)
 }
