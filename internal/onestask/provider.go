@@ -28,7 +28,10 @@ type detail struct {
 	ID          string `json:"id"`
 	Title       string `json:"title"`
 	Description string `json:"description"`
-	Status      struct {
+	Parent      struct {
+		ID string `json:"id"`
+	} `json:"parent"`
+	Status struct {
 		ID       string `json:"id"`
 		Name     string `json:"name"`
 		Category string `json:"category"`
@@ -65,7 +68,7 @@ func (p Provider) Get(ctx context.Context, id string) (core.Task, error) {
 	if err != nil {
 		return core.Task{}, err
 	}
-	return core.Task{ID: r.Data.ID, Title: r.Data.Title, Description: r.Data.Description, Status: status, ProviderStatus: r.Data.Status.ID, Version: r.Data.ServerUpdateStamp.String()}, nil
+	return core.Task{ID: r.Data.ID, ParentID: r.Data.Parent.ID, Title: r.Data.Title, Description: r.Data.Description, Status: status, ProviderStatus: r.Data.Status.ID, Version: r.Data.ServerUpdateStamp.String()}, nil
 }
 
 // 显式映射优先；ONES 自带的状态分类可作为读取状态的默认映射。
@@ -158,6 +161,9 @@ func (p Provider) CreateInIteration(ctx context.Context, t core.Task, iteration 
 		return core.Task{}, errors.New("task ID, status and version are assigned by ONES")
 	}
 	args := map[string]any{"projectID": p.ProjectID, "issueTypeID": p.IssueTypeID, "title": t.Title}
+	if t.ParentID != "" {
+		args["parentID"] = t.ParentID
+	}
 	fields := []map[string]any{{"fieldID": "field011", "value": iteration.ID}}
 	if t.Description != "" {
 		fields = append(fields, map[string]any{"fieldID": "field002", "value": t.Description})
@@ -182,6 +188,9 @@ func (p Provider) CreateInIteration(ctx context.Context, t core.Task, iteration 
 	created, err := p.Get(ctx, r.Data.ID)
 	if err != nil {
 		return core.Task{}, fmt.Errorf("ONES task %q created, but reading its status failed; reconcile before retrying: %w", r.Data.ID, err)
+	}
+	if created.ParentID != t.ParentID {
+		return core.Task{}, fmt.Errorf("ONES task %q created but parent is %q instead of %q; reconcile before retrying", r.Data.ID, created.ParentID, t.ParentID)
 	}
 	return created, nil
 }

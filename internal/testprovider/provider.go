@@ -129,6 +129,11 @@ func (t tasks) Create(c context.Context, v core.Task) (core.Task, error) {
 		if v.ID != "" || v.Version != "" || v.Status != "" {
 			return errors.New("id, version and status are assigned by test provider")
 		}
+		if v.ParentID != "" {
+			if _, ok := s.Tasks[v.ParentID]; !ok {
+				return core.NotApplied(fmt.Errorf("parent task %q not found", v.ParentID))
+			}
+		}
 		s.Next++
 		v.ID = strconv.Itoa(s.Next)
 		v.Version = "1"

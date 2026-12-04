@@ -174,6 +174,11 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if e != nil {
 			return e
 		}
+		if t.ParentID != "" {
+			if _, e = fmt.Fprintf(out, "parent: %s\n", t.ParentID); e != nil {
+				return e
+			}
+		}
 		if t.ProviderStatus != "" {
 			if _, e = fmt.Fprintf(out, "provider-status: %s\n", t.ProviderStatus); e != nil {
 				return e
@@ -269,13 +274,30 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if iterationTasks == nil || s.TaskNamespace == "" {
 			return core.NotApplied(core.ErrNotConfigured)
 		}
-		if _, err := s.Get(c.Context(), a[1]); err != nil {
+		existing, err := s.Get(c.Context(), a[1])
+		if err != nil {
 			return core.NotApplied(err)
+		}
+		if existing.ParentID != "" {
+			ids, err := iterationTasks.ListIterationTasks(c.Context(), a[0], s.TaskNamespace)
+			if err != nil {
+				return core.NotApplied(err)
+			}
+			found := false
+			for _, id := range ids {
+				if id == existing.ParentID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return core.NotApplied(fmt.Errorf("parent task %q must be associated with iteration %q first", existing.ParentID, a[0]))
+			}
 		}
 		if err := iterationTasks.AddIterationTask(c.Context(), a[0], s.TaskNamespace, a[1]); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintln(out, "task associated")
+		_, err = fmt.Fprintln(out, "task associated")
 		return core.NotApplied(err)
 	}}
 	guardWrite(addTask, true)
@@ -381,37 +403,72 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	design.AddCommand(put)
 	task := &cobra.Command{Use: "task", Short: "Manage tasks"}
 	root.AddCommand(task)
-	task.AddCommand(&cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
-		var v []core.Task
-		var e error
-		if iterationID != "" {
-			if iterationTasks == nil {
-				return core.ErrNotConfigured
-			}
-			ids, err := iterationTasks.ListIterationTasks(c.Context(), iterationID, s.TaskNamespace)
-			if err != nil {
-				return err
-			}
-			for _, id := range ids {
-				t, err := s.Get(c.Context(), id)
-				if err != nil {
-					return err
-				}
-				v = append(v, t)
-			}
-		} else {
-			v, e = s.List(c.Context())
-			if e != nil {
-				return e
-			}
+	listIterationTasks := func(c *cobra.Command) ([]core.Task, error) {
+		if iterationID == "" {
+			return s.List(c.Context())
 		}
-		for _, t := range v {
-			if _, e = fmt.Fprintf(out, "%s\t%s\t%s\t%s\n", t.ID, t.Status, t.Version, strconv.Quote(t.Title)); e != nil {
-				return e
+		if iterationTasks == nil {
+			return nil, core.ErrNotConfigured
+		}
+		ids, err := iterationTasks.ListIterationTasks(c.Context(), iterationID, s.TaskNamespace)
+		if err != nil {
+			return nil, err
+		}
+		tasks := make([]core.Task, 0, len(ids))
+		for _, id := range ids {
+			v, err := s.Get(c.Context(), id)
+			if err != nil {
+				return nil, err
+			}
+			tasks = append(tasks, v)
+		}
+		return tasks, nil
+	}
+	task.AddCommand(&cobra.Command{Use: "list", Short: "List tasks", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		tasks, err := listIterationTasks(c)
+		if err != nil {
+			return err
+		}
+		for _, t := range tasks {
+			if _, err = fmt.Fprintf(out, "%s\t%s\t%s\t%s\n", t.ID, t.Status, t.Version, strconv.Quote(t.Title)); err != nil {
+				return err
 			}
 		}
 		return nil
 	}})
+	task.AddCommand(&cobra.Command{Use: "children ID", Short: "List direct child tasks", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if err := requireIterationTask(c, a[0]); err != nil {
+			return err
+		}
+		if _, err := s.Get(c.Context(), a[0]); err != nil {
+			return err
+		}
+		tasks, err := listIterationTasks(c)
+		if err != nil {
+			return err
+		}
+		return printChildren(out, tasks, a[0])
+	}})
+	task.AddCommand(&cobra.Command{Use: "tree [ID]", Short: "Show task hierarchy", Args: cobra.MaximumNArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if len(a) > 0 {
+			if err := requireIterationTask(c, a[0]); err != nil {
+				return err
+			}
+			if _, err := s.Get(c.Context(), a[0]); err != nil {
+				return err
+			}
+		}
+		tasks, err := listIterationTasks(c)
+		if err != nil {
+			return err
+		}
+		id := ""
+		if len(a) > 0 {
+			id = a[0]
+		}
+		return printTaskTree(out, tasks, id)
+	}})
+
 	task.AddCommand(&cobra.Command{Use: "get ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
 		if err := requireIterationTask(c, a[0]); err != nil {
 			return err
@@ -448,7 +505,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		}
 		return nil
 	}})
-	var title, description string
+	var title, description, parentID string
 	create := &cobra.Command{Use: "create", Short: "Create a task; description reads a file or stdin", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if iterationID == "" {
 			return core.NotApplied(fmt.Errorf("no current iteration; use mpcm iteration current ID"))
@@ -468,6 +525,14 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if strings.TrimSpace(title) == "" {
 			return core.NotApplied(fmt.Errorf("--title is required"))
 		}
+		if parentID != "" {
+			if err := requireIterationTask(c, parentID); err != nil {
+				return core.NotApplied(err)
+			}
+			if _, err := s.Get(c.Context(), parentID); err != nil {
+				return core.NotApplied(fmt.Errorf("parent task: %w", err))
+			}
+		}
 		if provider, ok := s.Tasks.(core.IterationTaskProvider); ok {
 			store, ok := iterationRoot.(core.IterationBindingStore)
 			if !ok {
@@ -480,12 +545,15 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			if !found {
 				return core.NotApplied(fmt.Errorf("no task provider iteration binding for %q; use mpcm iteration bind %s --provider-iteration ID", iterationID, iterationID))
 			}
-			v, e = provider.CreateInIteration(c.Context(), core.Task{Title: title, Description: d}, binding)
+			v, e = provider.CreateInIteration(c.Context(), core.Task{Title: title, Description: d, ParentID: parentID}, binding)
 		} else {
-			v, e = s.Create(c.Context(), core.Task{Title: title, Description: d})
+			v, e = s.Create(c.Context(), core.Task{Title: title, Description: d, ParentID: parentID})
 		}
 		if e != nil {
 			return e
+		}
+		if v.ParentID != parentID {
+			return fmt.Errorf("task %q was created but its parent is %q instead of %q; reconcile before retrying", v.ID, v.ParentID, parentID)
 		}
 		if e = iterationTasks.AddIterationTask(c.Context(), iterationID, s.TaskNamespace, v.ID); e != nil {
 			// Creation succeeded, so surface the task ID for reconciliation.
@@ -494,6 +562,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		return core.NotApplied(printTask(v))
 	}}
 	create.Flags().StringVar(&title, "title", "", "task title")
+	create.Flags().StringVar(&parentID, "parent", "", "parent task ID in the selected iteration")
 	create.Flags().StringVar(&description, "description", "", "description file, or - for stdin")
 	guardWrite(create, false)
 	task.AddCommand(create)

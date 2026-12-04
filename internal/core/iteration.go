@@ -21,6 +21,7 @@ type Iteration struct {
 // FeatureChange preserves the source task and referenced design sections.
 type FeatureChange struct {
 	TaskID      string            `json:"task_id" yaml:"task_id"`
+	ParentID    string            `json:"parent_id,omitempty" yaml:"parent_id,omitempty"`
 	Title       string            `json:"title" yaml:"title"`
 	Description string            `json:"description" yaml:"description"`
 	Sections    map[string]string `json:"sections" yaml:"sections"`
@@ -60,7 +61,7 @@ func PrepareIterationArchive(iter Iteration, design Design, tasks []Task, isComp
 		if !isComplete(t) {
 			return IterationArchive{}, fmt.Errorf("task %q is not complete", t.ID)
 		}
-		change := FeatureChange{TaskID: t.ID, Title: t.Title, Description: t.Description, Sections: map[string]string{}}
+		change := FeatureChange{TaskID: t.ID, ParentID: t.ParentID, Title: t.Title, Description: t.Description, Sections: map[string]string{}}
 		for _, id := range t.DesignRefs {
 			section, ok := design.Sections[id]
 			if !ok {

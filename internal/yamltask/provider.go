@@ -24,6 +24,7 @@ var _ core.TaskProvider = Provider{}
 type task struct {
 	ID                string `yaml:"id"`
 	Title             string `yaml:"title"`
+	ParentID          string `yaml:"parent_id,omitempty"`
 	Description       string `yaml:"description"`
 	Status            string `yaml:"status"`
 	Version           string `yaml:"version"`
@@ -35,7 +36,7 @@ type document struct {
 }
 
 func asCore(t task) core.Task {
-	return core.Task{ID: t.ID, Title: t.Title, Description: t.Description, Status: t.Status, Version: t.Version}
+	return core.Task{ID: t.ID, ParentID: t.ParentID, Title: t.Title, Description: t.Description, Status: t.Status, Version: t.Version}
 }
 func (p Provider) access(ctx context.Context, write bool, fn func(*document) error) error {
 	if p.Path == "" {
@@ -149,6 +150,15 @@ func (p Provider) Create(ctx context.Context, v core.Task) (out core.Task, err e
 		if v.ID != "" || v.Version != "" || v.Status != "" || v.Title == "" {
 			return errors.New("title required; ID, version and status are assigned by provider")
 		}
+		if v.ParentID != "" {
+			parent, err := lookup(d, v.ParentID)
+			if err != nil {
+				return core.NotApplied(err)
+			}
+			if parent.ArchivedIteration != "" {
+				return core.NotApplied(errors.New("parent task is archived"))
+			}
+		}
 		for {
 			d.Next++
 			if d.Next == 0 {
@@ -156,7 +166,7 @@ func (p Provider) Create(ctx context.Context, v core.Task) (out core.Task, err e
 			}
 			id := strconv.FormatUint(d.Next, 10)
 			if _, e := lookup(d, id); e != nil {
-				t := task{ID: id, Title: v.Title, Description: v.Description, Status: "todo", Version: "1"}
+				t := task{ID: id, ParentID: v.ParentID, Title: v.Title, Description: v.Description, Status: "todo", Version: "1"}
 				d.Tasks = append(d.Tasks, t)
 				out = asCore(t)
 				return nil

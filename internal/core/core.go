@@ -25,6 +25,7 @@ func ValidTaskStatus(s string) bool { return s == StatusTodo || s == StatusDoing
 
 type Task struct {
 	ID             string     `json:"id"`
+	ParentID       string     `json:"parentId,omitempty"`
 	Title          string     `json:"title"`
 	Description    string     `json:"description"`
 	Status         TaskStatus `json:"status"`
@@ -49,7 +50,8 @@ type Transition struct {
 	To              string `json:"to"`
 }
 
-// TaskProvider 管理任务；状态必须映射到 todo、doing、done，版本由后端维护。设计引用由 CLI 独立存储。
+// TaskProvider 管理任务；ParentID 表示单个直接上级，创建时确定且允许任意深度。
+// 状态必须映射到 todo、doing、done，版本由后端维护。设计引用由 CLI 独立存储。
 type TaskProvider interface {
 	List(context.Context) ([]Task, error)
 	Get(context.Context, string) (Task, error)

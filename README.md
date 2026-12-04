@@ -74,3 +74,18 @@ mpcm provider task connect ones --project PROJECT_ID --issue-type TYPE_ID --toke
 ```
 
 ONES 流转时所有当前可执行工作流的目标状态都必须有显式映射；映射到目标统一状态的工作流必须恰好有一个，缺失或歧义时不会选择工作流。多种 ONES 状态可映射到同一统一状态，但 CLI 不能表达同一统一状态内部的流转。历史配置仍可读取 ONES 的已知类别；原来使用 ONES 状态 ID 作为 `--from/--to` 的调用需要改用统一状态。映射未知类别时会报错而非猜测。
+
+## 任务层级
+
+创建任务时使用 `--parent` 指定同一迭代中的上级任务；子任务可以继续作为上级，一个任务也可以有多个直接子任务：
+
+```sh
+mpcm task create --title '父任务'
+mpcm task create --title '子任务' --parent PARENT_ID
+mpcm task create --title '更深一层' --parent CHILD_ID
+mpcm task children PARENT_ID
+mpcm task tree PARENT_ID
+mpcm task tree
+```
+
+`task get` 和 `task context` 会显示直接上级；`children` 只列出直接子任务，`tree` 显示完整层级。父子关系在创建时确定，当前不支持修改上级。每个任务仍有独立状态和租约；迭代归档要求该迭代所有成员完成，归档快照保留上级 ID。YAML Provider 不设层级深度上限。ONES 使用原生父工作项关系，其工作项类型配置和服务端可能限制可创建的层级；服务端拒绝时 CLI 会返回错误。

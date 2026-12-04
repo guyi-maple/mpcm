@@ -40,7 +40,7 @@ func TestEveryCommandHelpWithoutProviders(t *testing.T) {
 		{"provider task project", "search"}, {"provider task project search", "--name"}, {"provider task issue-type", "list"}, {"provider task issue-type list", "--project"},
 		{"iteration", "create"}, {"iteration bind", "--provider-iteration"}, {"iteration binding", "remote"}, {"iteration create", "--name"}, {"iteration current", "configuration"}, {"iteration list", "states"}, {"iteration add-task", "TASK"},
 		{"iteration archive", "archive"}, {"iteration archive run", "snapshot"}, {"iteration archive show", "JSON"}, {"iteration archive lock", "JSON"}, {"iteration archive recover", "--confirm-reconciled"}, {"iteration archive status", "not_started"}, {"iteration archive check", "complete"},
-		{"design", "design"}, {"design get", "overview"}, {"design put", "--section"}, {"task", "lease"}, {"task list", "status"}, {"task get", "ID"}, {"task context", "sections"}, {"task create", "--title"}, {"task refs", "--fence"}, {"task transition", "--from"},
+		{"design", "design"}, {"design get", "overview"}, {"design put", "--section"}, {"task", "lease"}, {"task list", "status"}, {"task get", "ID"}, {"task children", "direct"}, {"task tree", "hierarchy"}, {"task context", "sections"}, {"task create", "--title"}, {"task refs", "--fence"}, {"task transition", "--from"},
 		{"task lease", "credential"}, {"task lease get", "JSON"}, {"task lease claim", "--owner"}, {"task lease renew", "--ttl"}, {"task lease release", "--fence"}, {"task lease recover", "--confirm-stopped"}, {"task lease finish-recovery", "--confirm-reconciled"},
 	}
 	for _, tc := range cases {

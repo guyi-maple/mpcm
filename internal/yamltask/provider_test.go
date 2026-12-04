@@ -105,3 +105,23 @@ func TestArchiveTasksRequiresCompletionAndIsIdempotent(t *testing.T) {
 		t.Fatal("reassignment accepted")
 	}
 }
+
+func TestParentValidationAndPersistence(t *testing.T) {
+	p := Provider{Path: filepath.Join(t.TempDir(), "tasks.yaml")}
+	ctx := context.Background()
+	if _, err := p.Create(ctx, core.Task{Title: "missing", ParentID: "missing"}); err == nil {
+		t.Fatal("missing parent accepted")
+	}
+	parent, err := p.Create(ctx, core.Task{Title: "parent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := p.Create(ctx, core.Task{Title: "child", ParentID: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.Get(ctx, child.ID)
+	if err != nil || got.ParentID != parent.ID {
+		t.Fatalf("%+v %v", got, err)
+	}
+}

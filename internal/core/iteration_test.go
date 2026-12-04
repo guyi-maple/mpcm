@@ -65,3 +65,19 @@ func TestCheckIterationTasksComplete(t *testing.T) {
 		t.Fatal("duplicate task accepted")
 	}
 }
+
+func TestArchivePreservesParentRelationship(t *testing.T) {
+	archive, err := PrepareIterationArchive(Iteration{ID: "i", Name: "I", State: "active"}, Design{Overview: "design"}, []Task{{ID: "parent"}, {ID: "child", ParentID: "parent"}}, func(Task) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range archive.Changes {
+		if item.TaskID == "child" {
+			if item.ParentID != "parent" {
+				t.Fatalf("parent missing: %+v", item)
+			}
+			return
+		}
+	}
+	t.Fatal("child missing")
+}

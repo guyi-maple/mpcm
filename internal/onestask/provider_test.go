@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"mpcm/internal/core"
+	"strings"
 	"testing"
 )
 
@@ -73,7 +74,10 @@ func TestArchiveTasksChecksCompletion(t *testing.T) {
 	}
 }
 
-type captureCreateClient struct{ args map[string]any }
+type captureCreateClient struct {
+	args         map[string]any
+	ignoreParent bool
+}
 
 func (f *captureCreateClient) Call(_ context.Context, name string, args any, out any) error {
 	var data any
@@ -82,7 +86,11 @@ func (f *captureCreateClient) Call(_ context.Context, name string, args any, out
 		f.args = args.(map[string]any)
 		data = map[string]any{"result": "SUCCESS", "data": map[string]string{"id": "id"}}
 	case "get_issue_details":
-		data = map[string]any{"result": "SUCCESS", "data": map[string]any{"id": "id", "title": "task", "status": map[string]string{"id": "todo"}, "serverUpdateStamp": 1}}
+		parent := ""
+		if !f.ignoreParent && f.args != nil {
+			parent, _ = f.args["parentID"].(string)
+		}
+		data = map[string]any{"result": "SUCCESS", "data": map[string]any{"id": "id", "title": "task", "parent": map[string]string{"id": parent}, "status": map[string]string{"id": "todo"}, "serverUpdateStamp": 1}}
 	default:
 		return errors.New("unexpected tool")
 	}
@@ -190,5 +198,19 @@ func TestStatusMappingFlagValidation(t *testing.T) {
 		if err := m.Set(value); err == nil {
 			t.Fatalf("accepted %q", value)
 		}
+	}
+}
+
+func TestCreateSendsParentAndDetectsMismatch(t *testing.T) {
+	f := &captureCreateClient{}
+	p := Provider{Client: f, ProjectID: "project", IssueTypeID: "type", StatusMap: map[string]string{"todo": "todo"}}
+	got, err := p.CreateInIteration(context.Background(), core.Task{Title: "child", ParentID: "parent"}, core.ProviderIteration{ID: "sprint"})
+	if err != nil || got.ParentID != "parent" || f.args["parentID"] != "parent" {
+		t.Fatalf("task=%+v args=%v error=%v", got, f.args, err)
+	}
+	f.ignoreParent = true
+	_, err = p.CreateInIteration(context.Background(), core.Task{Title: "child", ParentID: "parent"}, core.ProviderIteration{ID: "sprint"})
+	if err == nil || !strings.Contains(err.Error(), "id") || !strings.Contains(err.Error(), "reconcile") {
+		t.Fatalf("missing mismatch information: %v", err)
 	}
 }
