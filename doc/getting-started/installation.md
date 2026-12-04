@@ -1,0 +1,36 @@
+# 安装
+
+## 前置条件
+
+源码构建需要 Git 和 Go；版本要求以仓库根目录 `go.mod` 的 `go` 指令为准。当前指令为 Go 1.26.0。Git Coordination Provider 需要可执行的 Git。连接 ONES 还需要可访问 ONES MCP 的网络和有效凭据。
+
+## 使用发布包
+
+在 [GitHub Releases](https://github.com/guyi-maple/mpcm/releases) 选择对应系统和架构的版本。仓库的 `install.sh` 支持 macOS、Linux 的 amd64 和 arm64：它下载最新发布包及 `SHA256SUMS`，验证校验和后安装到 `~/.local/bin/mpcm`，并安装 Agent skill 到 `~/.agents/skills/mpcm`。运行前可先阅读脚本：
+
+```sh
+git clone https://github.com/guyi-maple/mpcm.git
+cd mpcm
+sh ./install.sh
+mpcm version
+```
+
+确保 `~/.local/bin` 在 `PATH` 中。Windows 请从 Releases 选择对应的图形安装程序；Shell 安装脚本不支持 Windows。
+
+## 从源码构建
+
+```sh
+git clone https://github.com/guyi-maple/mpcm.git
+cd mpcm
+go test ./...
+go build -o mpcm ./cmd/mpcm
+./mpcm version
+```
+
+源码构建不会自动安装 skill；项目自带的 skill 位于 `skills/mpcm/`，可按所用 Agent 的技能目录要求安装。
+
+## 卸载
+
+通过仓库的 `sh ./uninstall.sh` 删除其安装的本地命令和 `~/.agents/skills/mpcm`；Windows 使用系统应用卸载入口。卸载脚本不清理项目的任务、设计、Provider 配置或协调仓库，请自行决定如何保留这些数据。
+
+下一步：[本地快速开始](quickstart.md)。
