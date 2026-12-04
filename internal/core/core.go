@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+var ErrLeaseConflict = errors.New("lease conflict")
+
 var ErrNotConfigured = errors.New("provider not configured")
 
 type Task struct {
@@ -41,6 +43,26 @@ type TaskProvider interface {
 	Get(context.Context, string) (Task, error)
 	Create(context.Context, Task) (Task, error)
 	UpdateStatus(context.Context, Transition) (Task, error)
+}
+
+// TaskCompletionProvider reports whether a task is in its terminal state.
+type TaskCompletionProvider interface {
+	IsTaskComplete(context.Context, string) (bool, error)
+}
+
+func (s Service) EnsureTaskMutable(ctx context.Context, id string) error {
+	p, ok := s.Tasks.(TaskCompletionProvider)
+	if !ok {
+		return errors.New("task provider does not support completion checks")
+	}
+	done, err := p.IsTaskComplete(ctx, id)
+	if err != nil {
+		return err
+	}
+	if done {
+		return errors.New("task is complete and cannot be modified")
+	}
+	return nil
 }
 
 // LeaseRecord describes one task's coordination state. A lease coordinates
@@ -150,30 +172,30 @@ func (s Service) SaveDesign(c context.Context, d Design) error {
 }
 func (s Service) SetRefs(c context.Context, id, version string, refs []string, credential string, token uint64) (Task, error) {
 	if s.Tasks == nil || s.Storage == nil {
-		return Task{}, ErrNotConfigured
+		return Task{}, NotApplied(ErrNotConfigured)
 	}
 	if version == "" {
-		return Task{}, errors.New("expected version is required")
+		return Task{}, NotApplied(errors.New("expected version is required"))
 	}
 	d, e := s.Storage.GetDesign(c)
 	if e != nil {
-		return Task{}, e
+		return Task{}, NotApplied(e)
 	}
 	for _, r := range refs {
 		if _, ok := d.Sections[r]; !ok {
-			return Task{}, fmt.Errorf("design section %q not found", r)
+			return Task{}, NotApplied(fmt.Errorf("design section %q not found", r))
 		}
 	}
 	if s.Storage == nil || s.TaskNamespace == "" {
-		return Task{}, ErrNotConfigured
+		return Task{}, NotApplied(ErrNotConfigured)
 	}
 	return s.write(c, id, credential, token, func() (Task, error) {
 		t, err := s.Tasks.Get(c, id)
 		if err != nil {
-			return Task{}, err
+			return Task{}, NotApplied(err)
 		}
 		if t.Version != version {
-			return Task{}, errors.New("version conflict")
+			return Task{}, NotApplied(errors.New("version conflict"))
 		}
 		if err = s.Storage.PutReferences(c, s.TaskNamespace, id, refs); err != nil {
 			return Task{}, err
@@ -209,22 +231,35 @@ func (s Service) Context(c context.Context, id string) (TaskContext, error) {
 // the reservation in recovery_required and prevents another lease being issued.
 func (s Service) write(c context.Context, id, credential string, token uint64, fn func() (Task, error)) (Task, error) {
 	if s.Coordination == nil || s.Tasks == nil {
-		return Task{}, ErrNotConfigured
+		return Task{}, NotApplied(ErrNotConfigured)
+	}
+	if err := s.EnsureTaskMutable(c, id); err != nil {
+		return Task{}, NotApplied(err)
 	}
 	r, err := s.Coordination.BeginWrite(c, id, credential, token)
 	if err != nil {
+		if errors.Is(err, ErrLeaseConflict) {
+			return Task{}, NotApplied(err)
+		}
 		return Task{}, err
+	}
+	if err = s.EnsureTaskMutable(c, id); err != nil {
+		_, finishErr := s.Coordination.EndWrite(context.WithoutCancel(c), id, r.OperationID, true)
+		if finishErr != nil {
+			return Task{}, fmt.Errorf("finish write reservation: %w", finishErr)
+		}
+		return Task{}, NotApplied(err)
 	}
 	result, err := fn()
 	_, finishErr := s.Coordination.EndWrite(context.WithoutCancel(c), id, r.OperationID, err == nil)
 	if finishErr != nil {
-		return Task{}, errors.Join(err, fmt.Errorf("finish write: %w", finishErr))
+		return Task{}, fmt.Errorf("finish write after result %v: %w", err, finishErr)
 	}
 	return result, err
 }
 func (s Service) Transition(c context.Context, t Transition, credential string, token uint64) (Task, error) {
 	if t.TaskID == "" || t.ExpectedVersion == "" || t.Actor == "" || t.From == "" || t.To == "" || t.From == t.To {
-		return Task{}, errors.New("invalid transition")
+		return Task{}, NotApplied(errors.New("invalid transition"))
 	}
 	return s.write(c, t.TaskID, credential, token, func() (Task, error) { return s.Tasks.UpdateStatus(c, t) })
 }

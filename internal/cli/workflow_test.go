@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"mpcm/internal/core"
+	"mpcm/internal/gitcoordination"
 	"mpcm/internal/testprovider"
 	"os"
 	"os/exec"
@@ -32,8 +33,10 @@ func TestWorkflow(t *testing.T) {
 	if err := os.WriteFile(section, []byte("details"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	run("", "iteration", "create", "iter", "--name", "Test")
+	run("", "iteration", "current", "iter")
 	run("overall", "design", "put", "--overview", "-", "--section", "api="+section)
-	run("implement", "task", "create", "--title", "API", "--description", "-")
+	run("implement", "--iteration", "iter", "task", "create", "--title", "API", "--description", "-")
 	var lease struct {
 		Credential string `json:"credential"`
 		Fence      uint64 `json:"fence"`
@@ -69,7 +72,9 @@ func TestLeaseRecoveryWorkflow(t *testing.T) {
 		}
 		return out.Bytes()
 	}
-	run(0, "task", "create", "--title", "test")
+	run(0, "iteration", "create", "iter", "--name", "Test")
+	run(0, "iteration", "current", "iter")
+	run(0, "--iteration", "iter", "task", "create", "--title", "test")
 	var lease struct {
 		Credential string `json:"credential"`
 		Fence      uint64 `json:"fence"`
@@ -120,7 +125,9 @@ func TestYAMLTaskProviderWithCoordination(t *testing.T) {
 	run(0, "provider", "task", "connect", "yaml", "--path", tasks)
 	run(0, "provider", "coordination", "connect", "git", "--path", repo)
 	run(1, "provider", "coordination", "connect", "git", "--path", filepath.Join(dir, "missing"))
-	run(0, "task", "create", "--title", "YAML task")
+	run(0, "iteration", "create", "iter", "--name", "Test")
+	run(0, "iteration", "current", "iter")
+	run(0, "--iteration", "iter", "task", "create", "--title", "YAML task")
 	var lease struct {
 		Credential string `json:"credential"`
 		Fence      uint64 `json:"fence"`
@@ -146,17 +153,22 @@ func TestYAMLTaskProviderWithCoordination(t *testing.T) {
 func TestProviderConnectPromptsAndKeepsPreviousOnFailure(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "config.yaml"))
+	service := testIterationCoordination(t)
 	target := filepath.Join(dir, "tasks.yaml")
 	run := func(input string, args ...string) (int, string, string) {
 		var out, stderr bytes.Buffer
-		code := ExecuteWithService(args, strings.NewReader(input), &out, &stderr, core.Service{})
+		code := ExecuteWithService(args, strings.NewReader(input), &out, &stderr, service)
 		return code, out.String(), stderr.String()
 	}
 	code, out, errout := run(target+"\n", "provider", "task", "connect", "yaml")
 	if code != 0 || !strings.Contains(out, "YAML task file path:") {
 		t.Fatalf("code %d %q %q", code, out, errout)
 	}
-	code, _, errout = run("", "task", "create", "--title", "kept")
+	code, _, errout = run("", "iteration", "create", "iter", "--name", "Test")
+	if code != 0 {
+		t.Fatal(errout)
+	}
+	code, _, errout = run("", "--iteration", "iter", "task", "create", "--title", "kept")
 	if code != 0 {
 		t.Fatal(errout)
 	}
@@ -243,8 +255,10 @@ func TestConfiguredDesignReferences(t *testing.T) {
 	if err := os.WriteFile(section, []byte("API details"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	run("", 0, "iteration", "create", "iter", "--name", "Test")
+	run("", 0, "iteration", "current", "iter")
 	run("Overview", 0, "design", "put", "--overview", "-", "--section", "api="+section)
-	run("", 0, "task", "create", "--title", "task")
+	run("", 0, "--iteration", "iter", "task", "create", "--title", "task")
 	var lease struct {
 		Credential string `json:"credential"`
 		Fence      uint64 `json:"fence"`
@@ -259,8 +273,8 @@ func TestConfiguredDesignReferences(t *testing.T) {
 		t.Fatal(got)
 	}
 	for _, file := range []string{"design.yaml", "designrefs.yaml"} {
-		if _, err := os.Stat(filepath.Join(storageDir, file)); err != nil {
-			t.Fatal(err)
+		if matches, err := filepath.Glob(filepath.Join(storageDir, "iterations", "*", file)); err != nil || len(matches) != 1 {
+			t.Fatalf("missing %s: %v", file, err)
 		}
 	}
 	other := filepath.Join(dir, "other-storage")
@@ -270,4 +284,140 @@ func TestConfiguredDesignReferences(t *testing.T) {
 	if got := run("", 0, "task", "context", "1"); !strings.Contains(got, "API details") {
 		t.Fatal(got)
 	}
+}
+
+func TestIterationDesignSelection(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "providers.yaml"))
+	service := testIterationCoordination(t)
+	run := func(input string, want int, args ...string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if code := ExecuteWithService(args, strings.NewReader(input), &out, &stderr, service); code != want {
+			t.Fatalf("%v: %s", args, stderr.String())
+		}
+		return out.String()
+	}
+	run("", 0, "iteration", "create", "a", "--name", "A")
+	run("", 0, "iteration", "create", "b", "--name", "B")
+	run("design A", 0, "--iteration", "a", "design", "put", "--overview", "-")
+	run("design B", 0, "--iteration", "b", "design", "put", "--overview", "-")
+	if got := run("", 0, "--iteration", "a", "design", "get"); !strings.Contains(got, "design A") || strings.Contains(got, "design B") {
+		t.Fatal(got)
+	}
+	run("", 1, "--iteration", "missing", "design", "get")
+}
+
+func TestCreateRequiresIterationAndAssociatesTask(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "config.yaml"))
+	service := testIterationCoordination(t)
+	var out, stderr bytes.Buffer
+	run := func(want int, args ...string) string {
+		t.Helper()
+		out.Reset()
+		stderr.Reset()
+		if got := ExecuteWithService(args, strings.NewReader(""), &out, &stderr, service); got != want {
+			t.Fatalf("%v: %s", args, stderr.String())
+		}
+		return out.String()
+	}
+	run(0, "provider", "task", "connect", "yaml", "--path", filepath.Join(dir, "tasks.yaml"))
+	run(1, "task", "create", "--title", "unassigned")
+	if got := run(0, "task", "list"); got != "" {
+		t.Fatalf("unexpected task: %s", got)
+	}
+	run(0, "iteration", "create", "one", "--name", "One")
+	run(0, "iteration", "create", "two", "--name", "Two")
+	run(0, "--iteration", "one", "task", "create", "--title", "associated")
+	if got := run(0, "--iteration", "one", "task", "list"); !strings.Contains(got, "associated") {
+		t.Fatal(got)
+	}
+	if got := run(0, "--iteration", "two", "task", "list"); got != "" {
+		t.Fatalf("other iteration has task: %s", got)
+	}
+	run(1, "--iteration", "missing", "task", "create", "--title", "invalid")
+}
+
+func TestCurrentIterationPersistsForTaskCreation(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "providers.yaml"))
+	service := testIterationCoordination(t)
+	run := func(want int, args ...string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if got := ExecuteWithService(args, strings.NewReader(""), &out, &stderr, service); got != want {
+			t.Fatalf("%v: %s", args, stderr.String())
+		}
+		return out.String()
+	}
+	run(0, "provider", "task", "connect", "yaml", "--path", filepath.Join(dir, "tasks.yaml"))
+	run(0, "iteration", "create", "one", "--name", "One")
+	run(0, "iteration", "create", "two", "--name", "Two")
+	run(1, "task", "create", "--title", "not created")
+	run(1, "iteration", "current", "missing")
+	run(1, "task", "create", "--title", "still not created")
+	run(0, "iteration", "current", "one")
+	run(0, "task", "create", "--title", "first")
+	if got := run(0, "task", "list"); !strings.Contains(got, "first") {
+		t.Fatal(got)
+	}
+	run(0, "iteration", "current", "two")
+	run(1, "task", "get", "1")
+	run(1, "task", "lease", "claim", "1", "--owner", "other")
+	if got := run(0, "task", "list"); got != "" {
+		t.Fatal(got)
+	}
+	run(0, "task", "create", "--title", "second")
+	if got := run(0, "task", "list"); !strings.Contains(got, "second") || strings.Contains(got, "first") {
+		t.Fatal(got)
+	}
+	run(1, "iteration", "current", "missing")
+	if got := run(0, "task", "list"); !strings.Contains(got, "second") {
+		t.Fatal(got)
+	}
+}
+
+func TestCompletedTaskCannotBeClaimedOrModified(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "config.yaml"))
+	state := filepath.Join(dir, "test.json")
+	svc, err := testprovider.New(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(want int, args ...string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if got := ExecuteWithService(args, strings.NewReader(""), &out, &stderr, svc); got != want {
+			t.Fatalf("%v: %s", args, stderr.String())
+		}
+		return out.String()
+	}
+	run(0, "iteration", "create", "i", "--name", "I")
+	run(0, "iteration", "current", "i")
+	run(0, "task", "create", "--title", "task")
+	run(1, "iteration", "archive", "check", "i")
+	var lease struct {
+		Credential string `json:"credential"`
+		Fence      uint64 `json:"fence"`
+	}
+	if err := json.Unmarshal([]byte(run(0, "task", "lease", "claim", "1", "--owner", "a")), &lease); err != nil {
+		t.Fatal(err)
+	}
+	f := fmt.Sprint(lease.Fence)
+	run(0, "task", "transition", "1", "--actor", "a", "--version", "1", "--from", "todo", "--to", "doing", "--credential", lease.Credential, "--fence", f)
+	run(0, "task", "transition", "1", "--actor", "a", "--version", "2", "--from", "doing", "--to", "done", "--credential", lease.Credential, "--fence", f)
+	run(1, "task", "transition", "1", "--actor", "a", "--version", "3", "--from", "done", "--to", "doing", "--credential", lease.Credential, "--fence", f)
+	run(1, "task", "lease", "claim", "1", "--owner", "b")
+	run(0, "iteration", "archive", "check", "i")
+}
+
+func testIterationCoordination(t *testing.T) core.Service {
+	t.Helper()
+	repo := filepath.Join(t.TempDir(), "coord.git")
+	if out, err := exec.Command("git", "init", "--bare", repo).CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	return core.Service{Coordination: gitcoordination.Provider{Repo: repo}}
 }

@@ -7,6 +7,8 @@ git init --bare /tmp/mpcm-coordination.git
 mpcm provider task connect yaml --path /tmp/mpcm-tasks.yaml
 mpcm provider coordination connect git --path /tmp/mpcm-coordination.git
 mpcm provider storage connect file --path /tmp/mpcm-storage
+mpcm iteration create sprint-1 --name '迭代一'
+mpcm iteration current sprint-1
 mpcm task create --title '实现接口'
 mpcm task list
 mpcm task lease claim 1 --owner agent
@@ -34,3 +36,14 @@ mpcm provider task issue-type list
 ```
 
 工作项类型列表默认使用已连接项目，并自动读取所有分页。可在每个命令后添加 `--help` 查看参数。
+
+归档迭代时，CLI 会拒绝存在在途写入的归档，重新检查所有任务均已完成，然后保存包含功能清单、设计说明和章节正文的快照。Task Provider 确认归档后，CLI 删除该迭代的活动设计和章节关联文件。ONES 以「已关闭」为完成状态，保留原工作项。
+
+```sh
+mpcm iteration archive check sprint-1
+mpcm iteration archive sprint-1
+mpcm iteration archive status sprint-1
+mpcm iteration archive show sprint-1
+```
+
+如果中断后锁仍被占用，用 `mpcm iteration archive lock sprint-1` 查看会话。待锁到期并确认原进程已停止、在途请求和数据均已核对后，使用 `mpcm iteration archive recover sprint-1 --session SESSION --actor USER --reason REASON --confirm-reconciled` 恢复锁，再运行同一个归档命令。已保存的归档阶段会继续冻结写入，重试时从该阶段继续。

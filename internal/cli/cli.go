@@ -31,6 +31,10 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	root.SetIn(in)
 	root.SetOut(out)
 	root.SetErr(errOut)
+	var iterationID string
+	var iterationTasks core.IterationTaskStore
+	var iterationRoot core.StorageProvider
+	root.PersistentFlags().StringVar(&iterationID, "iteration", "", "current iteration for task creation, design and references")
 	root.PersistentPreRunE = func(c *cobra.Command, args []string) error {
 		if c.Annotations["provider-connect"] == "true" {
 			return nil
@@ -42,6 +46,28 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		s, err = cfg.Resolve(s)
 		if err != nil {
 			return err
+		}
+		iterationRoot = s.Storage
+		iterationTasks, _ = s.Storage.(core.IterationTaskStore)
+		scopeIteration := false
+		for parent := c.Parent(); parent != nil && parent != root; parent = parent.Parent() {
+			if parent.Parent() == root {
+				scopeIteration = parent.Name() == "design" || parent.Name() == "task"
+				break
+			}
+		}
+		if scopeIteration && iterationID == "" {
+			iterationID = cfg.CurrentIteration
+		}
+		if scopeIteration && iterationID != "" {
+			scoped, ok := s.Storage.(core.IterationStorage)
+			if !ok {
+				return fmt.Errorf("storage provider does not support iterations")
+			}
+			s.Storage, err = scoped.IterationDesignStore(c.Context(), iterationID)
+			if err != nil {
+				return err
+			}
 		}
 		return nil
 	}
@@ -71,6 +97,51 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		}}
 		providers.AddCommand(group)
 	}
+	guardWrite := func(cmd *cobra.Command, explicitIteration bool) {
+		run := cmd.RunE
+		cmd.RunE = func(c *cobra.Command, args []string) error {
+			id := iterationID
+			if explicitIteration {
+				id = args[0]
+			}
+			if id == "" {
+				return fmt.Errorf("no current iteration; use mpcm iteration current ID")
+			}
+			phases, ok := iterationRoot.(core.IterationArchiveStateStore)
+			if !ok {
+				return core.ErrNotConfigured
+			}
+			return core.WithIterationLock(c.Context(), s.Coordination, id, c.CommandPath(), core.IterationLockTTL, func() error {
+				phase, err := phases.GetArchivePhase(c.Context(), id)
+				if err != nil {
+					return core.NotApplied(err)
+				}
+				if phase != "" {
+					return core.NotApplied(fmt.Errorf("iteration %q is frozen for archival (%s)", id, phase))
+				}
+				return run(c, args)
+			})
+		}
+	}
+	// When an iteration is selected, reject task operations outside its membership.
+	requireIterationTask := func(c *cobra.Command, id string) error {
+		if iterationID == "" {
+			return nil
+		}
+		if iterationTasks == nil || s.TaskNamespace == "" {
+			return core.ErrNotConfigured
+		}
+		ids, err := iterationTasks.ListIterationTasks(c.Context(), iterationID, s.TaskNamespace)
+		if err != nil {
+			return err
+		}
+		for _, candidate := range ids {
+			if candidate == id {
+				return nil
+			}
+		}
+		return fmt.Errorf("task %q does not belong to iteration %q", id, iterationID)
+	}
 	// 长文本从文件或标准输入读取，短参数由 Shell 直接传递。
 	read := func(path string) (string, error) {
 		if path == "-" {
@@ -85,6 +156,107 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		return e
 	}
 	root.AddCommand(&cobra.Command{Use: "version", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { _, e := fmt.Fprintln(out, Version); return e }})
+	iteration := &cobra.Command{Use: "iteration", Short: "Manage iterations"}
+	root.AddCommand(iteration)
+	var iterationName string
+	createIteration := &cobra.Command{Use: "create ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		store, ok := s.Storage.(core.IterationStore)
+		if !ok {
+			return core.ErrNotConfigured
+		}
+		if strings.TrimSpace(iterationName) == "" {
+			return fmt.Errorf("--name is required")
+		}
+		if err := store.CreateIteration(c.Context(), core.Iteration{ID: a[0], Name: iterationName, State: "active"}); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(out, "iteration created")
+		return err
+	}}
+	createIteration.Flags().StringVar(&iterationName, "name", "", "iteration name")
+	iteration.AddCommand(createIteration)
+	iteration.AddCommand(&cobra.Command{Use: "current ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		scoped, ok := s.Storage.(core.IterationStorage)
+		if !ok {
+			return core.ErrNotConfigured
+		}
+		if _, err := scoped.IterationDesignStore(c.Context(), a[0]); err != nil {
+			return err
+		}
+		if err := providerconfig.SetCurrentIteration(a[0]); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(out, "current iteration: %s\n", a[0])
+		return err
+	}})
+	iteration.AddCommand(&cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		store, ok := s.Storage.(core.IterationStore)
+		if !ok {
+			return core.ErrNotConfigured
+		}
+		items, err := store.ListIterations(c.Context())
+		if err != nil {
+			return err
+		}
+		for _, v := range items {
+			if _, err = fmt.Fprintf(out, "%s\t%s\t%s\n", v.ID, v.State, strconv.Quote(v.Name)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}})
+	addTask := &cobra.Command{Use: "add-task ITERATION TASK", Args: cobra.ExactArgs(2), RunE: func(c *cobra.Command, a []string) error {
+		if iterationTasks == nil || s.TaskNamespace == "" {
+			return core.NotApplied(core.ErrNotConfigured)
+		}
+		if _, err := s.Get(c.Context(), a[1]); err != nil {
+			return core.NotApplied(err)
+		}
+		if err := iterationTasks.AddIterationTask(c.Context(), a[0], s.TaskNamespace, a[1]); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(out, "task associated")
+		return core.NotApplied(err)
+	}}
+	guardWrite(addTask, true)
+	iteration.AddCommand(addTask)
+	archive := &cobra.Command{Use: "archive", Short: "Archive an iteration and inspect its progress"}
+	iteration.AddCommand(archive)
+	addArchiveCommands(archive, &s, out)
+	archive.AddCommand(&cobra.Command{Use: "status ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		store, ok := s.Storage.(core.IterationArchiveStateStore)
+		if !ok {
+			return core.ErrNotConfigured
+		}
+		phase, err := store.GetArchivePhase(c.Context(), a[0])
+		if err != nil {
+			return err
+		}
+		if phase == "" {
+			_, err = fmt.Fprintln(out, "not_started")
+		} else {
+			_, err = fmt.Fprintln(out, phase)
+		}
+		return err
+	}})
+	archive.AddCommand(&cobra.Command{Use: "check ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if iterationTasks == nil || s.TaskNamespace == "" {
+			return core.ErrNotConfigured
+		}
+		completion, ok := s.Tasks.(core.TaskCompletionProvider)
+		if !ok {
+			return fmt.Errorf("task provider does not support completion checks")
+		}
+		ids, err := iterationTasks.ListIterationTasks(c.Context(), a[0], s.TaskNamespace)
+		if err != nil {
+			return err
+		}
+		if err = core.CheckIterationTasksComplete(c.Context(), completion, ids); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "all %d tasks are complete; archive has not been performed\n", len(ids))
+		return err
+	}})
 	design := &cobra.Command{Use: "design", Short: "Read or replace design"}
 	root.AddCommand(design)
 	design.AddCommand(&cobra.Command{Use: "get", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
@@ -111,47 +283,67 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	var sectionFiles []string
 	put := &cobra.Command{Use: "put", Short: "Replace design from plain text files; - reads stdin", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if overview == "" {
-			return fmt.Errorf("--overview is required")
+			return core.NotApplied(fmt.Errorf("--overview is required"))
 		}
 		d := core.Design{Sections: map[string]string{}}
 		var e error
 		d.Overview, e = read(overview)
 		if e != nil {
-			return e
+			return core.NotApplied(e)
 		}
 		stdinUsed := overview == "-"
 		for _, item := range sectionFiles {
 			id, path, ok := strings.Cut(item, "=")
 			if !ok || id == "" || path == "" {
-				return fmt.Errorf("section must be ID=FILE")
+				return core.NotApplied(fmt.Errorf("section must be ID=FILE"))
 			}
 			if _, exists := d.Sections[id]; exists {
-				return fmt.Errorf("duplicate section %q", id)
+				return core.NotApplied(fmt.Errorf("duplicate section %q", id))
 			}
 			if path == "-" && stdinUsed {
-				return fmt.Errorf("stdin can only be used once")
+				return core.NotApplied(fmt.Errorf("stdin can only be used once"))
 			}
 			stdinUsed = stdinUsed || path == "-"
 			d.Sections[id], e = read(path)
 			if e != nil {
-				return e
+				return core.NotApplied(e)
 			}
 		}
 		if e = s.SaveDesign(c.Context(), d); e != nil {
 			return e
 		}
 		_, e = fmt.Fprintln(out, "design saved")
-		return e
+		return core.NotApplied(e)
 	}}
 	put.Flags().StringVar(&overview, "overview", "", "overview file, or - for stdin")
 	put.Flags().StringArrayVar(&sectionFiles, "section", nil, "section ID=FILE, repeatable")
+	guardWrite(put, false)
 	design.AddCommand(put)
 	task := &cobra.Command{Use: "task", Short: "Manage tasks"}
 	root.AddCommand(task)
 	task.AddCommand(&cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
-		v, e := s.List(c.Context())
-		if e != nil {
-			return e
+		var v []core.Task
+		var e error
+		if iterationID != "" {
+			if iterationTasks == nil {
+				return core.ErrNotConfigured
+			}
+			ids, err := iterationTasks.ListIterationTasks(c.Context(), iterationID, s.TaskNamespace)
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				t, err := s.Get(c.Context(), id)
+				if err != nil {
+					return err
+				}
+				v = append(v, t)
+			}
+		} else {
+			v, e = s.List(c.Context())
+			if e != nil {
+				return e
+			}
 		}
 		for _, t := range v {
 			if _, e = fmt.Fprintf(out, "%s\t%s\t%s\t%s\n", t.ID, t.Status, t.Version, strconv.Quote(t.Title)); e != nil {
@@ -161,13 +353,19 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		return nil
 	}})
 	task.AddCommand(&cobra.Command{Use: "get ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if err := requireIterationTask(c, a[0]); err != nil {
+			return err
+		}
 		v, e := s.Get(c.Context(), a[0])
 		if e != nil {
 			return e
 		}
-		return printTask(v)
+		return core.NotApplied(printTask(v))
 	}})
 	task.AddCommand(&cobra.Command{Use: "context ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if err := requireIterationTask(c, a[0]); err != nil {
+			return err
+		}
 		v, e := s.Context(c.Context(), a[0])
 		if e != nil {
 			return e
@@ -192,45 +390,63 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	}})
 	var title, description string
 	create := &cobra.Command{Use: "create", Short: "Create a task; description reads a file or stdin", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		if iterationID == "" {
+			return core.NotApplied(fmt.Errorf("no current iteration; use mpcm iteration current ID"))
+		}
+		if iterationTasks == nil || s.TaskNamespace == "" {
+			return core.NotApplied(core.ErrNotConfigured)
+		}
 		var d string
 		var e error
 		if description != "" {
 			d, e = read(description)
 			if e != nil {
-				return e
+				return core.NotApplied(e)
 			}
 		}
 		v, e := s.Create(c.Context(), core.Task{Title: title, Description: d})
 		if e != nil {
 			return e
 		}
-		return printTask(v)
+		if e = iterationTasks.AddIterationTask(c.Context(), iterationID, s.TaskNamespace, v.ID); e != nil {
+			// Creation succeeded, so surface the task ID for reconciliation.
+			return fmt.Errorf("task %q was created but could not be associated with iteration %q: %v; use iteration add-task to recover", v.ID, iterationID, e)
+		}
+		return core.NotApplied(printTask(v))
 	}}
 	create.Flags().StringVar(&title, "title", "", "task title")
 	create.Flags().StringVar(&description, "description", "", "description file, or - for stdin")
+	guardWrite(create, false)
 	task.AddCommand(create)
 	var version, credential string
 	var fence uint64
 	var refs []string
 	ref := &cobra.Command{Use: "refs ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if err := requireIterationTask(c, a[0]); err != nil {
+			return core.NotApplied(err)
+		}
 		v, e := s.SetRefs(c.Context(), a[0], version, refs, credential, fence)
 		if e != nil {
 			return e
 		}
-		return printTask(v)
+		return core.NotApplied(printTask(v))
 	}}
 	ref.Flags().StringVar(&credential, "credential", "", "lease credential")
 	ref.Flags().Uint64Var(&fence, "fence", 0, "lease fencing token")
 	ref.Flags().StringVar(&version, "version", "", "expected task version")
 	ref.Flags().StringArrayVar(&refs, "ref", nil, "design section ID, repeatable")
+	guardWrite(ref, false)
 	task.AddCommand(ref)
 	var actor, expected, from, to string
 	tr := &cobra.Command{Use: "transition ID", Short: "Change task status under a lease", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if err := requireIterationTask(c, a[0]); err != nil {
+			return core.NotApplied(err)
+		}
 		v, e := s.Transition(c.Context(), core.Transition{TaskID: a[0], ExpectedVersion: expected, Actor: actor, From: from, To: to}, credential, fence)
 		if e != nil {
 			return e
 		}
-		return printTask(v)
+		return core.NotApplied(printTask(v))
 	}}
 	tr.Flags().StringVar(&credential, "credential", "", "lease credential")
 	tr.Flags().Uint64Var(&fence, "fence", 0, "lease fencing token")
@@ -238,10 +454,14 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	tr.Flags().StringVar(&expected, "version", "", "expected version")
 	tr.Flags().StringVar(&from, "from", "", "expected status")
 	tr.Flags().StringVar(&to, "to", "", "new status")
+	guardWrite(tr, false)
 	task.AddCommand(tr)
 	lease := &cobra.Command{Use: "lease", Short: "Manage task leases"}
 	task.AddCommand(lease)
 	lease.AddCommand(&cobra.Command{Use: "get ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if err := requireIterationTask(c, a[0]); err != nil {
+			return err
+		}
 		if s.Coordination == nil {
 			return core.ErrNotConfigured
 		}
@@ -254,6 +474,9 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	var session, recoveryActor, reason string
 	var confirmed bool
 	recoverCmd := &cobra.Command{Use: "recover ID", Short: "Revoke an expired session and start recovery", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if err := requireIterationTask(c, a[0]); err != nil {
+			return err
+		}
 		if s.Coordination == nil {
 			return core.ErrNotConfigured
 		}
@@ -275,6 +498,9 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	var generation uint64
 	var ttl time.Duration
 	renew := &cobra.Command{Use: "renew ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if err := requireIterationTask(c, a[0]); err != nil {
+			return err
+		}
 		if s.Coordination == nil {
 			return core.ErrNotConfigured
 		}
@@ -292,29 +518,39 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	var claimOwner string
 	var claimTTL time.Duration
 	claim := &cobra.Command{Use: "claim ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
-		if s.Coordination == nil {
-			return core.ErrNotConfigured
+		if err := requireIterationTask(c, a[0]); err != nil {
+			return core.NotApplied(err)
 		}
-		if _, err := s.Get(c.Context(), a[0]); err != nil {
-			return err
+		if s.Coordination == nil {
+			return core.NotApplied(core.ErrNotConfigured)
+		}
+		if err := s.EnsureTaskMutable(c.Context(), a[0]); err != nil {
+			return core.NotApplied(err)
 		}
 		var b [32]byte
 		if _, err := rand.Read(b[:]); err != nil {
-			return err
+			return core.NotApplied(err)
 		}
 		secret := hex.EncodeToString(b[:])
 		r, err := s.Coordination.Acquire(c.Context(), a[0], claimOwner, secret, claimTTL)
 		if err != nil {
+			if errors.Is(err, core.ErrLeaseConflict) {
+				return core.NotApplied(err)
+			}
 			return err
 		}
-		return json.NewEncoder(out).Encode(map[string]any{"credential": secret, "fence": r.Generation, "expires_at": r.ExpiresAt})
+		return core.NotApplied(json.NewEncoder(out).Encode(map[string]any{"credential": secret, "fence": r.Generation, "expires_at": r.ExpiresAt}))
 	}}
 	claim.Flags().StringVar(&claimOwner, "owner", "", "lease owner")
 	claim.Flags().DurationVar(&claimTTL, "ttl", time.Minute, "lease duration")
+	guardWrite(claim, false)
 	lease.AddCommand(claim)
 	var releaseOwner, releaseCredential string
 	var releaseFence uint64
 	release := &cobra.Command{Use: "release ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if err := requireIterationTask(c, a[0]); err != nil {
+			return err
+		}
 		if s.Coordination == nil {
 			return core.ErrNotConfigured
 		}
@@ -330,6 +566,9 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	lease.AddCommand(release)
 	var checked bool
 	finish := &cobra.Command{Use: "finish-recovery ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if err := requireIterationTask(c, a[0]); err != nil {
+			return err
+		}
 		if s.Coordination == nil {
 			return core.ErrNotConfigured
 		}

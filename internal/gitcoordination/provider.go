@@ -18,7 +18,7 @@ import (
 	"mpcm/internal/core"
 )
 
-var ErrConflict = errors.New("lease conflict")
+var ErrConflict = core.ErrLeaseConflict
 
 type Record = core.LeaseRecord
 

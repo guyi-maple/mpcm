@@ -72,3 +72,36 @@ func TestMalformedFileIsNotOverwritten(t *testing.T) {
 		t.Fatalf("file changed: %q %v", after, err)
 	}
 }
+
+func TestArchiveTasksRequiresCompletionAndIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	p := Provider{Path: filepath.Join(t.TempDir(), "tasks.yaml")}
+	v, err := p.Create(ctx, core.Task{Title: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.ArchiveTasks(ctx, "i", []string{v.ID}); err == nil {
+		t.Fatal("unfinished task archived")
+	}
+	v, err = p.UpdateStatus(ctx, core.Transition{TaskID: v.ID, ExpectedVersion: v.Version, From: "todo", To: "doing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err = p.UpdateStatus(ctx, core.Transition{TaskID: v.ID, ExpectedVersion: v.Version, From: "doing", To: "done"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.ArchiveTasks(ctx, "i", []string{v.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.ArchiveTasks(ctx, "i", []string{v.ID}); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := p.List(ctx)
+	if err != nil || len(tasks) != 0 {
+		t.Fatalf("%v %v", tasks, err)
+	}
+	if err = p.ArchiveTasks(ctx, "other", []string{v.ID}); err == nil {
+		t.Fatal("reassignment accepted")
+	}
+}

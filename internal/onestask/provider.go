@@ -28,7 +28,8 @@ type detail struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
 	Status      struct {
-		ID string `json:"id"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
 	} `json:"status"`
 	ServerUpdateStamp json.Number `json:"serverUpdateStamp"`
 }
@@ -152,7 +153,7 @@ func (p Provider) UpdateStatus(ctx context.Context, tr core.Transition) (core.Ta
 		return core.Task{}, err
 	}
 	if current.Version != tr.ExpectedVersion || current.Status != tr.From {
-		return core.Task{}, errors.New("version or status conflict")
+		return core.Task{}, core.NotApplied(errors.New("version or status conflict"))
 	}
 	var workflows struct {
 		Result  string `json:"result"`
@@ -184,7 +185,7 @@ func (p Provider) UpdateStatus(ctx context.Context, tr core.Transition) (core.Ta
 		return core.Task{}, err
 	}
 	if current.Version != tr.ExpectedVersion || current.Status != tr.From {
-		return core.Task{}, errors.New("version or status conflict")
+		return core.Task{}, core.NotApplied(errors.New("version or status conflict"))
 	}
 	var result struct {
 		Result  string `json:"result"`
@@ -197,4 +198,31 @@ func (p Provider) UpdateStatus(ctx context.Context, tr core.Transition) (core.Ta
 		return core.Task{}, err
 	}
 	return p.Get(ctx, tr.TaskID)
+}
+
+// ArchiveTasks verifies completion; ONES tasks are retained unchanged.
+func (p Provider) ArchiveTasks(ctx context.Context, iteration string, ids []string) error {
+	if iteration == "" {
+		return core.NotApplied(errors.New("iteration ID required"))
+	}
+	return core.NotApplied(core.CheckIterationTasksComplete(ctx, p, ids))
+}
+
+var _ core.TaskArchiveProvider = Provider{}
+
+func (p Provider) IsTaskComplete(ctx context.Context, id string) (bool, error) {
+	if p.Client == nil {
+		return false, errors.New("ONES MCP client not configured")
+	}
+	var r detailResult
+	if err := p.Client.Call(ctx, "get_issue_details", map[string]any{"issueID": id}, &r); err != nil {
+		return false, err
+	}
+	if err := check(r.Result, r.Message); err != nil {
+		return false, err
+	}
+	if r.Data.ID != id || r.Data.Status.Name == "" {
+		return false, errors.New("ONES returned incomplete task status")
+	}
+	return r.Data.Status.Name == "已关闭", nil
 }

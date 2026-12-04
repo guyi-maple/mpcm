@@ -22,11 +22,12 @@ type Provider struct{ Path string }
 var _ core.TaskProvider = Provider{}
 
 type task struct {
-	ID          string `yaml:"id"`
-	Title       string `yaml:"title"`
-	Description string `yaml:"description"`
-	Status      string `yaml:"status"`
-	Version     string `yaml:"version"`
+	ID                string `yaml:"id"`
+	Title             string `yaml:"title"`
+	Description       string `yaml:"description"`
+	Status            string `yaml:"status"`
+	Version           string `yaml:"version"`
+	ArchivedIteration string `yaml:"archived_iteration,omitempty"`
 }
 type document struct {
 	Next  uint64 `yaml:"next_id"`
@@ -112,6 +113,9 @@ func (p Provider) List(ctx context.Context) (out []core.Task, err error) {
 	out = []core.Task{}
 	err = p.access(ctx, false, func(d *document) error {
 		for _, t := range d.Tasks {
+			if t.ArchivedIteration != "" {
+				continue
+			}
 			out = append(out, asCore(t))
 		}
 		return nil
@@ -172,11 +176,14 @@ func (p Provider) UpdateStatus(ctx context.Context, tr core.Transition) (out cor
 		if e != nil {
 			return e
 		}
+		if t.ArchivedIteration != "" {
+			return errors.New("task is archived")
+		}
 		if t.Version != tr.ExpectedVersion || t.Status != tr.From {
-			return errors.New("version or status conflict")
+			return core.NotApplied(errors.New("version or status conflict"))
 		}
 		if !(tr.From == "todo" && tr.To == "doing" || tr.From == "doing" && tr.To == "done") {
-			return errors.New("invalid status transition")
+			return core.NotApplied(errors.New("invalid status transition"))
 		}
 		if e = bump(t); e != nil {
 			return e
@@ -186,4 +193,40 @@ func (p Provider) UpdateStatus(ctx context.Context, tr core.Transition) (out cor
 		return nil
 	})
 	return
+}
+
+// ArchiveTasks hides completed tasks from normal listings while preserving them.
+func (p Provider) ArchiveTasks(ctx context.Context, iteration string, ids []string) error {
+	if iteration == "" {
+		return errors.New("iteration ID required")
+	}
+	return p.access(ctx, true, func(d *document) error {
+		for _, id := range ids {
+			t, err := lookup(d, id)
+			if err != nil {
+				return err
+			}
+			if t.Status != "done" {
+				return fmt.Errorf("task %q is not complete", id)
+			}
+			if t.ArchivedIteration != "" && t.ArchivedIteration != iteration {
+				return fmt.Errorf("task %q already archived in another iteration", id)
+			}
+		}
+		for _, id := range ids {
+			t, _ := lookup(d, id)
+			t.ArchivedIteration = iteration
+		}
+		return nil
+	})
+}
+
+var _ core.TaskArchiveProvider = Provider{}
+
+func (p Provider) IsTaskComplete(ctx context.Context, id string) (bool, error) {
+	t, err := p.Get(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return t.Status == "done", nil
 }

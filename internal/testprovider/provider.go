@@ -148,10 +148,10 @@ func (t tasks) UpdateStatus(c context.Context, tr core.Transition) (v core.Task,
 			return fmt.Errorf("task %q not found", tr.TaskID)
 		}
 		if v.Version != tr.ExpectedVersion || v.Status != tr.From {
-			return errors.New("version or status conflict")
+			return core.NotApplied(errors.New("version or status conflict"))
 		}
 		if !(tr.From == "todo" && tr.To == "doing" || tr.From == "doing" && tr.To == "done") {
-			return errors.New("invalid status transition")
+			return core.NotApplied(errors.New("invalid status transition"))
 		}
 		v.Status = tr.To
 		bump(&v)
@@ -172,4 +172,12 @@ func (d designs) Get(c context.Context) (v core.Design, err error) {
 }
 func (d designs) Put(c context.Context, v core.Design) error {
 	return d.withState(c, true, func(s *state) error { s.Design = v; return nil })
+}
+
+func (t tasks) IsTaskComplete(ctx context.Context, id string) (bool, error) {
+	v, err := t.Get(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return v.Status == "done", nil
 }

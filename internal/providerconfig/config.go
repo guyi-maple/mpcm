@@ -24,9 +24,10 @@ type Selection struct {
 	Settings map[string]string `yaml:"settings,omitempty"`
 }
 type Config struct {
-	Task         Selection `yaml:"task,omitempty"`
-	Coordination Selection `yaml:"coordination,omitempty"`
-	Storage      Selection `yaml:"storage,omitempty"`
+	CurrentIteration string    `yaml:"current_iteration,omitempty"`
+	Task             Selection `yaml:"task,omitempty"`
+	Coordination     Selection `yaml:"coordination,omitempty"`
+	Storage          Selection `yaml:"storage,omitempty"`
 }
 
 func Path() string {
@@ -195,4 +196,42 @@ func Command(ctx context.Context, kind string, args []string, in io.Reader, out 
 		settings = map[string]string{"path": selection.Path}
 	}
 	return handler.command(ctx, args, settings, in, out)
+}
+
+// SetCurrentIteration updates the selected iteration while preserving provider selections.
+func SetCurrentIteration(id string) error {
+	if id == "" {
+		return errors.New("iteration ID is required")
+	}
+	path := Path()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	lock := flock.New(path + ".lock")
+	if err := lock.Lock(); err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	cfg, err := Load()
+	if err != nil {
+		return err
+	}
+	cfg.CurrentIteration = id
+	b, err := yaml.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".providers-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }

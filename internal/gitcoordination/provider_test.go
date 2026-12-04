@@ -3,6 +3,8 @@ package gitcoordination
 import (
 	"context"
 	"errors"
+	"fmt"
+	"mpcm/internal/core"
 	"os/exec"
 	"path/filepath"
 	"sync"
@@ -235,5 +237,96 @@ func TestRenewCompetesWithRecovery(t *testing.T) {
 	}
 	if success != 1 {
 		t.Fatalf("expected one winner, got %d", success)
+	}
+}
+
+func TestIterationArchiveLeaseExcludesConcurrentAttempts(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo.git")
+	if err := exec.Command("git", "init", "--bare", repo).Run(); err != nil {
+		t.Fatal(err)
+	}
+	p := Provider{Repo: repo}
+	ctx := context.Background()
+	first, err := core.AcquireArchiveLock(ctx, p, "iteration", "first", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = core.AcquireArchiveLock(ctx, p, "iteration", "second", time.Minute); !errors.Is(err, ErrConflict) {
+		t.Fatalf("second archive not excluded: %v", err)
+	}
+	if err = first.Renew(ctx, p, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if err = first.Release(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = core.AcquireArchiveLock(ctx, p, "iteration", "second", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIterationOperationFailureRetainsLease(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo.git")
+	if err := exec.Command("git", "init", "--bare", repo).Run(); err != nil {
+		t.Fatal(err)
+	}
+	p := Provider{Repo: repo}
+	ctx := context.Background()
+	if err := core.WithIterationLock(ctx, p, "i", "worker", time.Minute, func() error { return errors.New("unknown result") }); err == nil {
+		t.Fatal("failure lost")
+	}
+	if _, err := core.AcquireArchiveLock(ctx, p, "i", "other", time.Minute); !errors.Is(err, ErrConflict) {
+		t.Fatalf("lease not retained: %v", err)
+	}
+}
+
+func TestArchiveLeaseExpiryRequiresExplicitRecovery(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo.git")
+	if err := exec.Command("git", "init", "--bare", repo).Run(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	p := Provider{Repo: repo, Now: func() time.Time { return now }}
+	ctx := context.Background()
+	lease, err := core.AcquireArchiveLock(ctx, p, "iteration", "worker", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	if _, err = core.AcquireArchiveLock(ctx, p, "iteration", "other", time.Minute); !errors.Is(err, ErrConflict) {
+		t.Fatalf("expired lease automatically released: %v", err)
+	}
+	record, err := p.Get(ctx, lease.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovery, err := p.BeginRecovery(ctx, lease.Key, record.SessionID, "operator", "confirmed stopped")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = lease.Renew(ctx, p, time.Minute); !errors.Is(err, ErrConflict) {
+		t.Fatalf("revoked lease renewed: %v", err)
+	}
+	if _, err = p.CompleteRecovery(ctx, lease.Key, recovery.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = core.AcquireArchiveLock(ctx, p, "iteration", "other", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIterationOperationConfirmedFailureReleasesLease(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "repo.git")
+	if err := exec.Command("git", "init", "--bare", repo).Run(); err != nil {
+		t.Fatal(err)
+	}
+	p := Provider{Repo: repo}
+	ctx := context.Background()
+	err := core.WithIterationLock(ctx, p, "i", "worker", time.Minute, func() error { return fmt.Errorf("rejected: %w", core.ErrOperationNotApplied) })
+	if !errors.Is(err, core.ErrOperationNotApplied) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, err = core.AcquireArchiveLock(ctx, p, "i", "other", time.Minute); err != nil {
+		t.Fatalf("confirmed failure retained lock: %v", err)
 	}
 }
