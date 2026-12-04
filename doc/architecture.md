@@ -1,27 +1,19 @@
 # 架构与技术方案
 
-## 职责
+Task Provider 管理任务和设计引用，提供普通读写，不要求事务或 CAS。Coordination Provider 管理任务的租约和写入预留，不提供跨存储事务。DesignStore 管理整体设计。
 
-- CLI 提供开发者和 Agent 使用的命令，并编排业务操作；不调用模型。
-- Task Provider 管理任务、描述、状态及设计引用。状态修改本身不承担并发原子性，必须使用传入的事务上下文执行。
-- Atomic Provider 提供事务开启、提交和回滚能力。它必须与 Task Provider 使用相同的隔离及提交机制，不能使用无法覆盖任务写入的独立锁。
-- DesignStore 契约提供整体设计和以稳定 ID 标识的详细设计章节；具体存储方式留待选择。
-- Skill 指导 Agent 理解设计、生成任务、从任务生成设计和执行任务。
+Git 协调实现使用共享仓库中每任务一个 ref，并用 `git update-ref` 的旧值检查实现 CAS。所有参与者必须访问同一个仓库；独立克隆不构成协调。调用流程为 Agent 或开发者 → CLI → Coordination Provider / Task Provider。CLI 通过 Coordination Provider 接口领取、续期和协调写入，不直接执行 Git 操作；Git ref CAS 是 Coordination Provider 的一种实现。CLI 是受控写入入口，不要求独立的常驻服务。项目范围内的任务写入均通过 CLI 入口协调。
 
-## 状态修改流程
+## 租约与写入
 
-CLI 校验参数并开启 Atomic Provider 事务，将事务传给 Task Provider 的 `UpdateStatus`，成功后提交事务；更新或提交出错时尝试回滚。Task Provider 在事务内检查预期版本与原状态并修改任务，确保并发下不会使用过期信息。事务必须覆盖检查和写入，提交前变更不得对其他调用可见，回滚后变更不得保留。提交结果未知时，调用方应重新读取状态，不盲目重试。实际 provider 必须提供兼容的事务实现；仅有一个锁接口并不能使任意远程 API 获得回滚或事务能力。
+领取生成随机租约凭证和递增 fencing token；Git 记录凭证摘要，不记录明文。所有既有任务的状态或设计引用修改需要提供凭证和 token。写入前 CAS 将租约标记为 writing；成功后恢复 active。后端返回错误或结果未知时进入 recovery_required，进程崩溃也会留下 writing，不自动释放。写入期间不能发起另一次写入或释放租约，但原持有者可以续期；续期不会清除写入预留。
 
-## 工作流
+租约过期不允许其他 Agent 自动领取。原持有者可以续租；用户确认原 Agent 停止后，可对到期租约发起恢复。对于 writing 状态，只有租约到期后才可发起恢复。用户必须确认所有旧的后端请求已结束并核对任务状态，然后才能完成恢复；仅确认进程退出并不足以证明远程请求已结束。
 
-Agent 读取设计后拆分任务，通过 `task create` 逐项创建并通过 `task refs` 关联设计章节；也可以读取任务列表和描述，生成设计并保存后关联章节。逐项创建和关联不是一个事务，失败时应先查询实际结果再恢复。
+时间使用执行进程的系统时钟，部署需要同步时钟并提供安全余量。Git CAS 无法撤回已经发出的后端请求，因此结果未知时必须保留恢复状态，直到确认旧请求已结束。
 
-执行任务时先通过 `task get` 获取状态和版本，经 `task transition` 领取，成功后用 `task context` 获取任务、整体设计及引用章节，完成真实工作和验证后用最新版本更新状态。引用缺失会报错。设计更新为整体替换，尚无版本控制，与引用更新不构成跨存储事务。
+## CLI
 
-## Shell 接口
+`task lease claim ID --owner NAME` 输出凭证和 fencing token，妥善保存凭证。`task refs` 和 `task transition` 需要 `--credential` 和 `--fence`。`task lease renew` 续期，`task lease release` 在确认任务操作结束后释放。`task lease get` 查看状态；`task lease recover` 在用户确认原 Agent 停止后启动恢复，`task lease finish-recovery --confirm-reconciled` 在人工核实旧请求已经终止且任务状态已核对后开放重新领取。
 
-选项用于短参数，文件或标准输入用于多行文本。`design put --overview FILE --section ID=FILE` 接收设计，文件名 `-` 表示标准输入；`task create --title TITLE --description FILE` 接收任务描述。`task list` 输出制表符分隔的 ID、状态、版本、转义标题，其他命令输出可读文本；错误写入 stderr，失败退出状态非零。设计读取及上下文输出使用 Markdown 风格标题。
-
-## 当前实现与限制
-
-`--test-state PATH` 装配测试 provider，它将状态保存在本地测试文件，并通过跨进程文件锁与事务快照协调读写。其状态机为 `todo → doing → done`。该替身不提供生产级持久性、身份认证、任务归属、租约或权限保证。它用于验证事务编排，并不能证明未来的远程 provider 支持事务。未指定测试状态文件时业务命令报告 provider 未配置。
+`--test-state PATH` 使用本地测试 provider 和相邻 Git 仓库，仅用于验证流程；正式 Task Provider 尚未装配。

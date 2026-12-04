@@ -2,15 +2,20 @@
 package cli
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"mpcm/internal/core"
+	"mpcm/internal/gitcoordination"
 	"mpcm/internal/testprovider"
 )
 
@@ -25,11 +30,21 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	root.SetIn(in)
 	root.SetOut(out)
 	root.SetErr(errOut)
-	var testState string
+	var testState, gitDir string
+	root.PersistentFlags().StringVar(&gitDir, "git-coordination-dir", "", "shared Git repository for lease records")
+	root.PersistentFlags().StringVar(&gitDir, "git-atomic-dir", "", "deprecated alias for --git-coordination-dir")
+	_ = root.PersistentFlags().MarkDeprecated("git-atomic-dir", "use --git-coordination-dir")
 	root.PersistentFlags().StringVar(&testState, "test-state", "", "test-only state file shared between commands")
 	root.PersistentPreRunE = func(c *cobra.Command, args []string) error {
 		if testState != "" {
-			s = testprovider.New(testState)
+			var err error
+			s, err = testprovider.New(testState)
+			if err != nil {
+				return err
+			}
+		}
+		if gitDir != "" {
+			s.Coordination = gitcoordination.Provider{Repo: gitDir}
 		}
 		return nil
 	}
@@ -171,31 +186,146 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	create.Flags().StringVar(&title, "title", "", "task title")
 	create.Flags().StringVar(&description, "description", "", "description file, or - for stdin")
 	task.AddCommand(create)
-	var version string
+	var version, credential string
+	var fence uint64
 	var refs []string
 	ref := &cobra.Command{Use: "refs ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
-		v, e := s.SetRefs(c.Context(), a[0], version, refs)
+		v, e := s.SetRefs(c.Context(), a[0], version, refs, credential, fence)
 		if e != nil {
 			return e
 		}
 		return printTask(v)
 	}}
+	ref.Flags().StringVar(&credential, "credential", "", "lease credential")
+	ref.Flags().Uint64Var(&fence, "fence", 0, "lease fencing token")
 	ref.Flags().StringVar(&version, "version", "", "expected task version")
 	ref.Flags().StringArrayVar(&refs, "ref", nil, "design section ID, repeatable")
 	task.AddCommand(ref)
 	var actor, expected, from, to string
-	tr := &cobra.Command{Use: "transition ID", Short: "Atomically change task status", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
-		v, e := s.Transition(c.Context(), core.Transition{TaskID: a[0], ExpectedVersion: expected, Actor: actor, From: from, To: to})
+	tr := &cobra.Command{Use: "transition ID", Short: "Change task status under a lease", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		v, e := s.Transition(c.Context(), core.Transition{TaskID: a[0], ExpectedVersion: expected, Actor: actor, From: from, To: to}, credential, fence)
 		if e != nil {
 			return e
 		}
 		return printTask(v)
 	}}
+	tr.Flags().StringVar(&credential, "credential", "", "lease credential")
+	tr.Flags().Uint64Var(&fence, "fence", 0, "lease fencing token")
 	tr.Flags().StringVar(&actor, "actor", "", "actor identity")
 	tr.Flags().StringVar(&expected, "version", "", "expected version")
 	tr.Flags().StringVar(&from, "from", "", "expected status")
 	tr.Flags().StringVar(&to, "to", "", "new status")
 	task.AddCommand(tr)
+	lease := &cobra.Command{Use: "lease", Short: "Inspect and recover Git lease records"}
+	task.AddCommand(lease)
+	lease.AddCommand(&cobra.Command{Use: "get ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if s.Coordination == nil {
+			return core.ErrNotConfigured
+		}
+		r, err := s.Coordination.Get(c.Context(), a[0])
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(r)
+	}})
+	var session, recoveryActor, reason string
+	var confirmed bool
+	recoverCmd := &cobra.Command{Use: "recover ID", Short: "Revoke an expired session and start recovery", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if s.Coordination == nil {
+			return core.ErrNotConfigured
+		}
+		if !confirmed {
+			return fmt.Errorf("--confirm-stopped is required after verifying the agent has stopped")
+		}
+		r, err := s.Coordination.BeginRecovery(c.Context(), a[0], session, recoveryActor, reason)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(r)
+	}}
+	recoverCmd.Flags().StringVar(&session, "session", "", "expected expired session ID")
+	recoverCmd.Flags().StringVar(&recoveryActor, "actor", "", "authorizing user")
+	recoverCmd.Flags().StringVar(&reason, "reason", "", "reason for recovery")
+	recoverCmd.Flags().BoolVar(&confirmed, "confirm-stopped", false, "confirm the previous agent has stopped")
+	lease.AddCommand(recoverCmd)
+	var renewOwner, renewSession string
+	var generation uint64
+	var ttl time.Duration
+	renew := &cobra.Command{Use: "renew ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if s.Coordination == nil {
+			return core.ErrNotConfigured
+		}
+		r, err := s.Coordination.Renew(c.Context(), a[0], renewOwner, renewSession, generation, ttl)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(r)
+	}}
+	renew.Flags().StringVar(&renewOwner, "owner", "", "lease owner")
+	renew.Flags().StringVar(&renewSession, "credential", "", "lease credential")
+	renew.Flags().Uint64Var(&generation, "fence", 0, "lease fencing token")
+	renew.Flags().DurationVar(&ttl, "ttl", time.Minute, "lease duration")
+	lease.AddCommand(renew)
+	var claimOwner string
+	var claimTTL time.Duration
+	claim := &cobra.Command{Use: "claim ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if s.Coordination == nil {
+			return core.ErrNotConfigured
+		}
+		if _, err := s.Get(c.Context(), a[0]); err != nil {
+			return err
+		}
+		var b [32]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return err
+		}
+		secret := hex.EncodeToString(b[:])
+		r, err := s.Coordination.Acquire(c.Context(), a[0], claimOwner, secret, claimTTL)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(map[string]any{"credential": secret, "fence": r.Generation, "expires_at": r.ExpiresAt})
+	}}
+	claim.Flags().StringVar(&claimOwner, "owner", "", "lease owner")
+	claim.Flags().DurationVar(&claimTTL, "ttl", time.Minute, "lease duration")
+	lease.AddCommand(claim)
+	var releaseOwner, releaseCredential string
+	var releaseFence uint64
+	release := &cobra.Command{Use: "release ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if s.Coordination == nil {
+			return core.ErrNotConfigured
+		}
+		r, err := s.Coordination.Release(c.Context(), a[0], releaseOwner, releaseCredential, releaseFence)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(r)
+	}}
+	release.Flags().StringVar(&releaseOwner, "owner", "", "lease owner")
+	release.Flags().StringVar(&releaseCredential, "credential", "", "lease credential")
+	release.Flags().Uint64Var(&releaseFence, "fence", 0, "fencing token")
+	lease.AddCommand(release)
+	var checked bool
+	finish := &cobra.Command{Use: "finish-recovery ID", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
+		if s.Coordination == nil {
+			return core.ErrNotConfigured
+		}
+		if !checked {
+			return fmt.Errorf("--confirm-reconciled is required after verifying all previous writes have ended and task state is reconciled")
+		}
+		r, err := s.Coordination.Get(c.Context(), a[0])
+		if err != nil {
+			return err
+		}
+		r, err = s.Coordination.CompleteRecovery(c.Context(), a[0], r.Revision)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(r)
+	}}
+	finish.Flags().BoolVar(&checked, "confirm-reconciled", false, "confirm old writes have ended and task state is reconciled")
+	lease.AddCommand(finish)
+
 	if e := root.Execute(); e != nil {
 		fmt.Fprintln(errOut, "mpcm:", e)
 		return 1

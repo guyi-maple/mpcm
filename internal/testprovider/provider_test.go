@@ -6,11 +6,15 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestConcurrentClaim(t *testing.T) {
 	ctx := context.Background()
-	s := New(filepath.Join(t.TempDir(), "state.json"))
+	s, err := New(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	task, err := s.Create(ctx, core.Task{Title: "task"})
 	if err != nil {
 		t.Fatal(err)
@@ -21,7 +25,10 @@ func TestConcurrentClaim(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, e := s.Transition(ctx, core.Transition{TaskID: task.ID, ExpectedVersion: task.Version, Actor: "agent", From: "todo", To: "doing"})
+			lease, e := s.Coordination.Acquire(ctx, task.ID, "agent", "secret", time.Minute)
+			if e == nil {
+				_, e = s.Transition(ctx, core.Transition{TaskID: task.ID, ExpectedVersion: task.Version, Actor: "agent", From: "todo", To: "doing"}, "secret", lease.Generation)
+			}
 			results <- e
 		}()
 	}
@@ -39,29 +46,5 @@ func TestConcurrentClaim(t *testing.T) {
 	got, err := s.Get(ctx, task.ID)
 	if err != nil || got.Status != "doing" || got.Version != "2" {
 		t.Fatalf("unexpected task %#v: %v", got, err)
-	}
-}
-
-func TestTransactionRollback(t *testing.T) {
-	ctx := context.Background()
-	s := New(filepath.Join(t.TempDir(), "state.json"))
-	task, err := s.Create(ctx, core.Task{Title: "task"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx, err := s.Atomic.Begin(ctx, task.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = s.Tasks.UpdateStatus(ctx, tx, core.Transition{TaskID: task.ID, ExpectedVersion: "1", From: "todo", To: "doing"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.Rollback(ctx); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.Get(ctx, task.ID)
-	if err != nil || got.Status != "todo" || got.Version != "1" {
-		t.Fatalf("rollback failed: %#v %v", got, err)
 	}
 }

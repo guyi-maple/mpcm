@@ -9,7 +9,7 @@ CLI 不调用模型。先确认 provider 已装配，运行 `mpcm --help` 了解
 
 ## 从设计拆分任务
 
-运行 `mpcm design get`，根据整体设计与详细章节拆分可验收的任务。将任务描述写入文本文件，通过 `mpcm task create --title 标题 --description 文件` 逐个创建；通过 `mpcm task refs ID --version 版本 --ref 章节ID` 关联必要章节。失败后先查询实际状态，避免重复创建。
+运行 `mpcm design get`，根据整体设计与详细章节拆分可验收的任务。将任务描述写入文本文件，通过 `mpcm task create --title 标题 --description 文件` 逐个创建；先用 `mpcm task lease claim ID --owner 身份` 领取，再提供返回的 `--credential` 和 `--fence` 调用 `mpcm task refs` 关联章节，结束后释放租约。失败后先查询实际状态，避免重复创建。
 
 ## 从任务生成设计
 
@@ -17,6 +17,6 @@ CLI 不调用模型。先确认 provider 已装配，运行 `mpcm --help` 了解
 
 ## 执行任务
 
-用 `mpcm task get ID` 获取状态和版本，以 `mpcm task transition ID --actor 身份 --version 版本 --from 原状态 --to 目标状态` 领取；只有成功后才开始工作。用 `mpcm task context ID` 获取任务、总体设计和相关详细设计。完成真实实现及验证后重新读取任务，以最新版本执行状态转换。冲突或提交结果未知时重新读取，不强制覆盖；报告实际验证和未解决问题。
+用 `mpcm task get ID` 获取状态和版本，先以 `mpcm task lease claim ID --owner 身份` 领取租约，再携带返回的凭证与 fencing token 执行状态转换；只有成功后才开始工作。用 `mpcm task context ID` 获取任务、总体设计和相关详细设计。完成真实实现及验证后重新读取任务，以最新版本执行状态转换。冲突或提交结果未知时重新读取，不强制覆盖；报告实际验证和未解决问题。
 
-本地验证时为每条命令传入相同的 `--test-state 路径`；测试替身的状态为 `todo → doing → done`，仅用于测试。它不提供租约、任务归属或生产级权限。
+本地验证时为每条命令传入相同的 `--test-state 路径`；测试替身的状态为 `todo → doing → done`，仅用于测试。它不提供生产级认证或权限。

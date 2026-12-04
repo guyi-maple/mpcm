@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"time"
 
 	"github.com/gofrs/flock"
 	"mpcm/internal/core"
+	"mpcm/internal/gitcoordination"
 )
 
 type state struct {
@@ -22,13 +24,31 @@ type state struct {
 }
 type store struct{ path string }
 type tasks struct{ *store }
-type atomic struct{ *store }
 type designs struct{ *store }
 
-// New 的三个接口共享同一状态文件和跨进程锁，只适合本地测试。
-func New(path string) core.Service {
+// New initializes the test repository under a cross-process lock.
+func New(path string) (core.Service, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return core.Service{}, err
+	}
+	lock := flock.New(path + ".init.lock")
+	if err := lock.Lock(); err != nil {
+		return core.Service{}, err
+	}
+	defer lock.Unlock()
+	repo := path + ".git"
+	if _, err := os.Stat(repo); os.IsNotExist(err) {
+		if out, err := exec.Command("git", "init", "--bare", repo).CombinedOutput(); err != nil {
+			return core.Service{}, fmt.Errorf("initialize test coordination repository: %w: %s", err, out)
+		}
+	} else if err != nil {
+		return core.Service{}, err
+	}
+	if out, err := exec.Command("git", "--git-dir", repo, "rev-parse", "--git-dir").CombinedOutput(); err != nil {
+		return core.Service{}, fmt.Errorf("invalid test coordination repository: %w: %s", err, out)
+	}
 	s := &store{path: path}
-	return core.Service{Tasks: tasks{s}, Atomic: atomic{s}, Designs: designs{s}}
+	return core.Service{Tasks: tasks{s}, Coordination: gitcoordination.Provider{Repo: repo}, Designs: designs{s}}, nil
 }
 func (s *store) withState(ctx context.Context, write bool, fn func(*state) error) error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
@@ -136,98 +156,25 @@ func (t tasks) SetDesignRefs(c context.Context, id, version string, refs []strin
 }
 func bump(t *core.Task) { n, _ := strconv.Atoi(t.Version); t.Version = strconv.Itoa(n + 1) }
 
-// testTx 在锁内保留隔离的快照，提交时才写入；回滚不改变状态。
-type testTx struct {
-	store  *store
-	lock   *flock.Flock
-	state  state
-	closed bool
-}
-
-func (a atomic) Begin(c context.Context, id string) (core.Transaction, error) {
-	if err := os.MkdirAll(filepath.Dir(a.path), 0700); err != nil {
-		return nil, err
-	}
-	lock := flock.New(a.path + ".lock")
-	ok, err := lock.TryLockContext(c, 10*time.Millisecond)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, errors.New("cannot lock test state")
-	}
-	tx := &testTx{store: a.store, lock: lock, state: state{Tasks: map[string]core.Task{}}}
-	data, err := os.ReadFile(a.path)
-	if err == nil {
-		err = json.Unmarshal(data, &tx.state)
-	} else if os.IsNotExist(err) {
-		err = nil
-	}
-	if err != nil {
-		lock.Unlock()
-		return nil, err
-	}
-	return tx, nil
-}
-func (tx *testTx) Commit(c context.Context) error {
-	if tx.closed {
-		return errors.New("transaction closed")
-	}
-	if err := c.Err(); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(tx.state, "", "  ")
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(tx.store.path), ".mpcm-test-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err = f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	if err = os.Rename(name, tx.store.path); err != nil {
-		return err
-	}
-	tx.closed = true
-	return tx.lock.Unlock()
-}
-func (tx *testTx) Rollback(context.Context) error {
-	if tx.closed {
+func (t tasks) UpdateStatus(c context.Context, tr core.Transition) (v core.Task, err error) {
+	err = t.withState(c, true, func(s *state) error {
+		var ok bool
+		v, ok = s.Tasks[tr.TaskID]
+		if !ok {
+			return fmt.Errorf("task %q not found", tr.TaskID)
+		}
+		if v.Version != tr.ExpectedVersion || v.Status != tr.From {
+			return errors.New("version or status conflict")
+		}
+		if !(tr.From == "todo" && tr.To == "doing" || tr.From == "doing" && tr.To == "done") {
+			return errors.New("invalid status transition")
+		}
+		v.Status = tr.To
+		bump(&v)
+		s.Tasks[v.ID] = v
 		return nil
-	}
-	tx.closed = true
-	return tx.lock.Unlock()
-}
-func (t tasks) UpdateStatus(c context.Context, transaction core.Transaction, tr core.Transition) (v core.Task, err error) {
-	tx, ok := transaction.(*testTx)
-	if !ok || tx.store.path != t.path || tx.closed {
-		return v, errors.New("incompatible transaction")
-	}
-	if err = c.Err(); err != nil {
-		return v, err
-	}
-	v, ok = tx.state.Tasks[tr.TaskID]
-	if !ok {
-		return v, fmt.Errorf("task %q not found", tr.TaskID)
-	}
-	if v.Version != tr.ExpectedVersion || v.Status != tr.From {
-		return v, errors.New("version or status conflict")
-	}
-	if !(tr.From == "todo" && tr.To == "doing" || tr.From == "doing" && tr.To == "done") {
-		return v, errors.New("invalid status transition")
-	}
-	v.Status = tr.To
-	bump(&v)
-	tx.state.Tasks[v.ID] = v
-	return v, nil
+	})
+	return
 }
 func (d designs) Get(c context.Context) (v core.Design, err error) {
 	err = d.withState(c, false, func(s *state) error {

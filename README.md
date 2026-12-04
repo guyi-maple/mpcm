@@ -9,10 +9,13 @@ printf '总体设计\n' > /tmp/overview.md
 printf '接口详细设计\n' > /tmp/api.md
 mpcm --test-state /tmp/mpcm-test/state.json design put --overview /tmp/overview.md --section api=/tmp/api.md
 printf '完成 API\n' | mpcm --test-state /tmp/mpcm-test/state.json task create --title '实现接口' --description -
-mpcm --test-state /tmp/mpcm-test/state.json task refs 1 --version 1 --ref api
-mpcm --test-state /tmp/mpcm-test/state.json task transition 1 --actor agent --version 2 --from todo --to doing
+mpcm --test-state /tmp/mpcm-test/state.json task lease claim 1 --owner agent
+# 将输出的 credential 和 fence 分别保存为 LEASE_CREDENTIAL 和 LEASE_FENCE
+mpcm --test-state /tmp/mpcm-test/state.json task refs 1 --version 1 --ref api --credential "$LEASE_CREDENTIAL" --fence "$LEASE_FENCE"
+mpcm --test-state /tmp/mpcm-test/state.json task transition 1 --actor agent --version 2 --from todo --to doing --credential "$LEASE_CREDENTIAL" --fence "$LEASE_FENCE"
 mpcm --test-state /tmp/mpcm-test/state.json task context 1
-mpcm --test-state /tmp/mpcm-test/state.json task transition 1 --actor agent --version 3 --from doing --to done
+mpcm --test-state /tmp/mpcm-test/state.json task transition 1 --actor agent --version 3 --from doing --to done --credential "$LEASE_CREDENTIAL" --fence "$LEASE_FENCE"
+mpcm --test-state /tmp/mpcm-test/state.json task lease release 1 --owner agent --credential "$LEASE_CREDENTIAL" --fence "$LEASE_FENCE"
 ```
 
 命令通过参数和普通文本文件接收输入，`-` 表示标准输入；结果写入标准输出，错误写入标准错误并返回非零状态。`task list` 每行输出 ID、状态、版本及引号转义的标题，以制表符分隔；其他输出为可读文本。查看 `mpcm --help` 和子命令帮助获取参数。

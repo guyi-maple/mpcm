@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 var ErrNotConfigured = errors.New("provider not configured")
@@ -40,17 +41,38 @@ type TaskProvider interface {
 	Get(context.Context, string) (Task, error)
 	Create(context.Context, Task) (Task, error)
 	SetDesignRefs(context.Context, string, string, []string) (Task, error)
-	UpdateStatus(context.Context, Transaction, Transition) (Task, error)
+	UpdateStatus(context.Context, Transition) (Task, error)
 }
 
-// AtomicProvider 开启事务；事务必须覆盖 TaskProvider 的读取和写入。
-// 两个 provider 必须约定同一事务上下文，禁止用无关的锁冒充事务。
-type AtomicProvider interface {
-	Begin(context.Context, string) (Transaction, error)
+// LeaseRecord describes one task's coordination state. A lease coordinates
+// cooperating callers; it does not make a TaskProvider write transactional.
+type LeaseRecord struct {
+	TaskID         string    `json:"task_id"`
+	State          string    `json:"state"`
+	Owner          string    `json:"owner,omitempty"`
+	SessionID      string    `json:"session_id,omitempty"`
+	Generation     uint64    `json:"generation"`
+	ExpiresAt      time.Time `json:"expires_at,omitempty"`
+	RecoveryActor  string    `json:"recovery_actor,omitempty"`
+	RecoveryReason string    `json:"recovery_reason,omitempty"`
+	RecoveryAt     time.Time `json:"recovery_at,omitempty"`
+	Revision       string    `json:"-"`
+	CredentialHash string    `json:"credential_hash,omitempty"`
+	OperationID    string    `json:"operation_id,omitempty"`
 }
-type Transaction interface {
-	Commit(context.Context) error
-	Rollback(context.Context) error
+
+// CoordinationProvider arbitrates task leases. Expiry does not release a task;
+// recovery requires an explicit authorized transition and reconciliation.
+// The CLI uses this interface to reserve writes and coordinate recovery.
+type CoordinationProvider interface {
+	Get(context.Context, string) (LeaseRecord, error)
+	Acquire(context.Context, string, string, string, time.Duration) (LeaseRecord, error)
+	Renew(context.Context, string, string, string, uint64, time.Duration) (LeaseRecord, error)
+	Release(context.Context, string, string, string, uint64) (LeaseRecord, error)
+	BeginRecovery(context.Context, string, string, string, string) (LeaseRecord, error)
+	CompleteRecovery(context.Context, string, string) (LeaseRecord, error)
+	BeginWrite(context.Context, string, string, uint64) (LeaseRecord, error)
+	EndWrite(context.Context, string, string, bool) (LeaseRecord, error)
 }
 
 // DesignStore 存取整体设计及稳定章节 ID。
@@ -59,9 +81,9 @@ type DesignStore interface {
 	Put(context.Context, Design) error
 }
 type Service struct {
-	Tasks   TaskProvider
-	Atomic  AtomicProvider
-	Designs DesignStore
+	Tasks        TaskProvider
+	Coordination CoordinationProvider
+	Designs      DesignStore
 }
 
 func (s Service) List(c context.Context) ([]Task, error) {
@@ -100,7 +122,7 @@ func (s Service) SaveDesign(c context.Context, d Design) error {
 	}
 	return s.Designs.Put(c, d)
 }
-func (s Service) SetRefs(c context.Context, id, version string, refs []string) (Task, error) {
+func (s Service) SetRefs(c context.Context, id, version string, refs []string, credential string, token uint64) (Task, error) {
 	if s.Tasks == nil || s.Designs == nil {
 		return Task{}, ErrNotConfigured
 	}
@@ -116,7 +138,7 @@ func (s Service) SetRefs(c context.Context, id, version string, refs []string) (
 			return Task{}, fmt.Errorf("design section %q not found", r)
 		}
 	}
-	return s.Tasks.SetDesignRefs(c, id, version, refs)
+	return s.write(c, id, credential, token, func() (Task, error) { return s.Tasks.SetDesignRefs(c, id, version, refs) })
 }
 func (s Service) Context(c context.Context, id string) (TaskContext, error) {
 	if s.Tasks == nil || s.Designs == nil {
@@ -141,34 +163,26 @@ func (s Service) Context(c context.Context, id string) (TaskContext, error) {
 	return v, nil
 }
 
-// Transition 编排事务，任何更新失败均回滚；提交失败时也尝试释放事务。
-func (s Service) Transition(c context.Context, t Transition) (result Task, err error) {
-	if s.Atomic == nil || s.Tasks == nil {
+// write reserves the task before invoking its backend. An uncertain failure leaves
+// the reservation in recovery_required and prevents another lease being issued.
+func (s Service) write(c context.Context, id, credential string, token uint64, fn func() (Task, error)) (Task, error) {
+	if s.Coordination == nil || s.Tasks == nil {
 		return Task{}, ErrNotConfigured
 	}
-	if t.TaskID == "" || t.ExpectedVersion == "" || t.Actor == "" || t.From == "" || t.To == "" {
-		return Task{}, errors.New("task ID, expected version, actor, from and to are required")
-	}
-	if t.From == t.To {
-		return Task{}, errors.New("source and target status must differ")
-	}
-	tx, err := s.Atomic.Begin(c, t.TaskID)
+	r, err := s.Coordination.BeginWrite(c, id, credential, token)
 	if err != nil {
 		return Task{}, err
 	}
-	defer func() {
-		if err != nil {
-			if rollbackErr := tx.Rollback(context.WithoutCancel(c)); rollbackErr != nil {
-				err = errors.Join(err, fmt.Errorf("rollback: %w", rollbackErr))
-			}
-		}
-	}()
-	result, err = s.Tasks.UpdateStatus(c, tx, t)
-	if err != nil {
-		return Task{}, err
+	result, err := fn()
+	_, finishErr := s.Coordination.EndWrite(context.WithoutCancel(c), id, r.OperationID, err == nil)
+	if finishErr != nil {
+		return Task{}, errors.Join(err, fmt.Errorf("finish write: %w", finishErr))
 	}
-	if err = tx.Commit(c); err != nil {
-		return Task{}, err
+	return result, err
+}
+func (s Service) Transition(c context.Context, t Transition, credential string, token uint64) (Task, error) {
+	if t.TaskID == "" || t.ExpectedVersion == "" || t.Actor == "" || t.From == "" || t.To == "" || t.From == t.To {
+		return Task{}, errors.New("invalid transition")
 	}
-	return result, nil
+	return s.write(c, t.TaskID, credential, token, func() (Task, error) { return s.Tasks.UpdateStatus(c, t) })
 }
