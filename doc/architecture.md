@@ -1,25 +1,40 @@
-# 架构说明
+# 系统架构
 
-mpcm 将项目知识、设计和任务组织成可由开发者与 Coding Agent 共同使用的数据。CLI 实现确定性操作；Agent 负责理解需求、生成设计或任务以及编写代码。CLI 不调用大模型。
+MPCM 将命令编排与后端实现分离。CLI 不需要知道任务存储的具体格式，但必须通过明确的 Provider 能力完成读取、协调和持久化。
 
-## 组件
+```mermaid
+flowchart LR
+    User[开发者 / AI Agent] --> CLI[MPCM CLI]
+    CLI --> Core[Core 服务与迭代编排]
+    Core --> Task[Task Provider]
+    Core --> Coord[Coordination Provider]
+    Core --> Store[Storage Provider]
+    Task --> YAML[YAML 文件]
+    Task --> ONES[ONES MCP]
+    Coord --> Git[共享 Git 仓库 refs]
+    Store --> Files[文件存储]
+```
 
-1. **Skill** 描述 Agent 的操作流程，包括初始化、设计章节关联、领取任务与提交真实验收证据。Skill 是否自动发现取决于 Agent 的配置。
-2. **CLI** 提供项目、迭代、任务和上下文命令；`--format json` 提供结构化结果。
-3. **Provider 业务接口** 定义项目、迭代和任务操作。工厂根据最近一次 `connect` 的配置选择实现，CLI 不需要直接调用 provider 内部工具。
-4. **文件 provider** 通过应用服务、领域规则和文件仓储管理本地项目；校验、工作区锁、版本检查及多文件操作日志保护本地更新。
-5. **ONES provider** 通过 ONES MCP 操作远端迭代和工作项，将远端字段与状态转换为业务接口的结构，并将设计章节关联保存在本地。
+## 职责
 
-不同 provider 的数据和能力并非完全相同。统一接口中无法可靠获得的字段可为 `null`，不支持的操作会返回错误；不能仅凭相同的命令推断相同的并发或事务保证。具体限制见[使用指南](guide.md#能力与一致性边界)。
+| 层 | 主要职责 | 不负责 |
+| --- | --- | --- |
+| CLI | 参数、输出、迭代锁、Provider 专属命令、任务上推 | 调用模型或保证外部客户端遵循锁 |
+| Core | 统一任务协议、租约写入流程、迭代和归档编排 | 假设不同后端存在跨系统事务 |
+| Task Provider | 任务、状态映射、版本、后端自检和可选迭代能力 | 保存 CLI 的设计章节引用 |
+| Coordination Provider | 租约、写入预留、恢复 | 同步设计和任务文件 |
+| Storage Provider | 设计、引用、迭代、绑定、归档 | 代替 Task Provider 修改任务 |
 
-## 数据与上下文
+代码入口为 `cmd/mpcm`；主要契约位于 `internal/core`，实现分别位于 `internal/yamltask`、`internal/onestask`、`internal/gitcoordination` 和 `internal/filestorage`。具体扩展点见 [Provider 契约](development/provider-contracts.md)。
 
-文件工作区的 `.project/` 保存项目定义、迭代设计、任务索引及独立任务文件。任务文件包含定义与状态；设计为带稳定章节标记的 Markdown。任务定义可以引用设计章节和前置任务，任务上下文按引用组装项目摘要、任务、直接依赖及相关章节。关联设计的详细输入格式见[文件格式](../skills/mpcm/references/schemas.md)。
+## 数据流
 
-当前迭代和 provider 选择保存在工作区的 `.mpcm-local/` 中。可选的共享状态 worktree 位于 `.mpcm-state/`，让同一 Git 仓库的关联 worktree 访问共同状态；`mpcm sync` 显式同步状态分支。该机制依赖 Git 的提交与快进规则，不是跨机器实时锁。
+任务流转时，CLI 在迭代范围内协调操作；Core 核对租约并预留写入，Task Provider 使用版本和后端工作流执行变更，Core 再结束写入预留。结果未知时保留恢复状态。子任务完成后，CLI 基于完整直接子任务集合检查上级；符合条件时为上级单独领取租约并逐级上推。
 
-ONES 模式下，通过迭代绑定与同步将远端任务导入本地；任务设计引用存放在本地，不写入远端描述。同步保留本地状态和远端已移除的任务，冲突需要人工处理。远端迭代外的父任务单独记录，不作为本地父任务。
+ONES 中的需求不是 CLI 普通任务。设计驱动的顶层任务使用自动创建并保存的需求作为承载；现有需求驱动时可通过专属命令创建子任务，再 `task sync`。ONES 一级子任务全部完成后，Provider 尝试推进需求状态。[ONES 工作流](guides/ones-workflows.md)说明配置和部分失败。
 
-## 设计资料
+归档采用持久化阶段，先冻结并准备快照，再调用任务 Provider 归档、清理活动设计与引用，重试可从已保存阶段继续。各阶段细节见[归档与恢复](guides/archive-and-recovery.md)。
 
-[原始设计文档](original-design.md)记录了早期目标和方案，包括已被迭代模型、provider 和现有实现取代的内容。当前行为以本说明、CLI 帮助和代码为准。
+## 一致性边界
+
+Git ref CAS 能协调使用同一仓库的参与者，不能撤销已发出的后端请求。文件系统的共享和 ONES 外部写入各自独立；子任务集合检查与父任务或需求流转不是原子操作。请阅读[租约与协作](concepts/coordination.md)及[多机协作](guides/collaboration.md)。

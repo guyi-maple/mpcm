@@ -1,14 +1,5 @@
-.project/locks/
-.project/operation.json
-.project/operation.json.new
-.project/locks/
-.project/handoffs/
-
 # 本机共享状态及旧工作区备份
-.mpcm-state/
-.mpcm-migrate-*/
-.mpcm-worktree-*/
-.mpcm-legacy-*/
+.mpcm/
 
 # 旧工作区保留为本地备份，共享状态由 mpcm 管理
 .project/
@@ -18,3 +9,6 @@
 
 # 当前工作区的本地选择
 .mpcm-local/
+
+# 本地 ONES 凭据
+.ones.token

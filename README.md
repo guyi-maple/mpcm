@@ -1,74 +1,67 @@
-# mpcm
+# MPCM
 
-**让 Coding Agent 和开发者围绕同一份项目上下文持续协作。**
+**面向开发者和 AI Agent 的项目上下文与任务管理 CLI。**
 
-mpcm（Project Context Manager）用迭代组织设计、任务和依赖，为每个任务提供相关的设计章节与执行上下文。它由跨平台 CLI 和 Agent skill 组成，可使用本地文件管理项目，也可连接 ONES 同步迭代和任务。
+MPCM 将迭代、设计文档、任务状态和协作租约连接起来，帮助人和 Agent 在共享上下文中拆解、领取、执行和交付任务。它支持从设计驱动任务，也支持接入现有 ONES 需求；MPCM 本身不调用模型。
 
-- **设计关联任务**：将迭代设计拆成章节，按任务获取相关上下文，减少反复读取完整文档。
-- **管理开发周期**：创建迭代和多级任务，跟踪状态、前置依赖及任务领取。
-- **结合现有工作流**：连接 provider 后使用相同的业务命令；本地文件可通过 Git 管理，ONES 可同步远端工作项。
-- **与模型无关**：CLI 管理数据和执行规则，设计分析、任务拆分和编码由你使用的 Coding Agent 完成。
+[快速开始](doc/getting-started/quickstart.md) · [完整文档](doc/README.md) · [架构设计](doc/architecture.md) · [ONES 接入](doc/guides/ones-setup.md)
 
-## 安装
+## 工作方式
 
-macOS / Linux（amd64、arm64）：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/main/install.sh | sh
+```text
+开发者 / AI Agent
+       ↓
+   MPCM CLI
+       ↓
+   统一任务与协作编排
+       ├── Task Provider          YAML / ONES
+       ├── Coordination Provider  Git 租约与写入协调
+       └── Storage Provider       设计、迭代与归档文件
 ```
 
-安装脚本会校验发布包，将 CLI 安装到 `~/.local/bin`，并将 skill 安装到 `~/.agents/skills/mpcm`。请确保 CLI 目录位于 `PATH` 中，skill 是否自动加载取决于所用 Agent。
+Provider 将任务后端、协调机制和上下文存储分开。多机协作需要访问同一个实际协调仓库和共享数据；外部系统直接写入不受 MPCM 租约保护。详见[系统架构](doc/architecture.md)。
 
-Windows 用户可从 [GitHub Releases](https://github.com/guyi-maple/mpcm/releases/latest) 下载对应架构的安装程序。安装完成后重新打开终端。更多安装、源码构建和卸载说明见[使用指南](doc/guide.md#安装与卸载)。
+## 已实现
 
-## 快速开始
+- **设计与迭代**：管理迭代、总体设计和章节，将任务关联到相关上下文，完成后生成归档快照。
+- **任务执行**：创建层级任务，使用 `todo → doing → done` 跟踪进度；同级任务完成后尝试逐级完成上级。
+- **协作与恢复**：通过租约、版本和 fencing token 协调写入，并提供中断和结果未知时的恢复流程。
+- **任务后端**：支持本地 YAML 和 ONES；ONES 支持需求驱动创建、迭代同步及可配置的需求状态和流转规则。
+- **Agent 友好**：提供命令行帮助、Shell 补全、`--formt-json` 输出，以及项目自带的 [Agent skill](skills/mpcm/SKILL.md)。
 
-在项目目录中，让支持 skill 的 Coding Agent 使用 mpcm：
+## 后续方向
 
-> 使用 mpcm 管理这个项目。根据现有设计和代码创建迭代、拆分任务，并验证项目定义。
+以下是拟探索的方向，具体范围和优先级尚未确定：
 
-Agent 会根据项目情况准备定义、设计和任务，通过 CLI 初始化并校验。也可以让 Agent 从已有迭代任务整理设计，或将现有任务与设计章节关联。**AI 分析由 Agent 执行；mpcm CLI 不内置大模型。**
+- 扩展更多任务平台和存储 Provider。
+- 改进任务进度汇总、可视化和团队协作体验。
+- 在后端接口支持的情况下，增强工作流发现和配置诊断。
 
-在终端查看和使用：
+## 安装与卸载
 
-```bash
-mpcm project info                  # 查看项目
-mpcm iteration list                # 查看迭代
-mpcm iteration use <迭代ID>         # 选择当前迭代
-mpcm task list                     # 查看当前迭代任务
-mpcm task get <任务ID>              # 查看任务详情
-mpcm task context <任务ID>          # 获取任务相关上下文
+**macOS / Linux**：直接下载安装脚本；脚本需要 `curl` 和 Python 3，从 GitHub Releases 列表选择最新正式版，校验 SHA-256，并安装 CLI 和 Agent skill。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/refs/heads/main/install.sh | sh
+mpcm version
 ```
 
-已有 ONES 项目时，在项目目录运行 `mpcm connect ones.cn` 并按提示连接和选择项目，之后继续使用上述迭代和任务命令。远端迭代与本地设计的关联及任务同步步骤见 [ONES 使用指南](doc/guide.md#连接-ones)。使用本地文件时可通过 `mpcm connect file` 切换。
+**Windows**：从 [GitHub Releases](https://github.com/guyi-maple/mpcm/releases) 下载对应架构的安装程序。也可以使用 Go 从源码构建：
 
-命令行默认输出文本；添加 `--format json` 可供脚本和 Agent 使用。通过 `mpcm --help` 或 `mpcm task --help` 查看命令，也可从[使用指南](doc/guide.md)开始手动初始化项目。
-
-## 架构
-
-```mermaid
-flowchart LR
-    User[开发者 / Coding Agent] --> Skill[mpcm skill]
-    User --> CLI[mpcm CLI]
-    Skill --> CLI
-    CLI --> Service[统一 provider 接口]
-    Service --> File[文件 provider]
-    Service --> ONES[ONES provider]
-    File --> Workspace[项目定义、设计和任务文件]
-    ONES --> Remote[ONES 迭代和工作项]
-    ONES --> Workspace
-    Workspace -. 可选 .-> Git[Git 状态分支]
+```sh
+go build -o mpcm ./cmd/mpcm
 ```
 
-CLI 通过统一接口使用最近一次连接的 provider，provider 负责适配各自的数据和工作流。设计章节与任务引用保存在本地；ONES 模式可将远端任务与本地设计关联。不同 provider 支持的操作存在差异，不支持时命令会返回错误。更多信息见[架构说明](doc/architecture.md)。
+macOS / Linux 可直接下载并执行卸载脚本：
 
-## 文档
+```sh
+curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/refs/heads/main/uninstall.sh | sh
+```
 
-- [使用指南](doc/guide.md)：文件项目、ONES 同步、任务操作和常见限制。
-- [架构说明](doc/architecture.md)：provider、数据组织、上下文和一致性边界。
-- [任务与文件格式](skills/mpcm/references/schemas.md)：项目定义、任务定义和证据格式。
-- [原始设计文档](doc/original-design.md)：早期规划，仅供背景参考。
+Windows 使用系统应用卸载入口。卸载不会清理项目数据。安装要求和其他方式见[安装文档](doc/getting-started/installation.md)。
 
-## 许可证
+## 文档与贡献
 
-[MIT](LICENSE)
+从[本地快速开始](doc/getting-started/quickstart.md)运行完整示例，或查看[文档目录](doc/README.md)、[命令参考](doc/reference/cli.md)和[贡献指南](doc/development/contributing.md)。欢迎通过 Issue 或 Pull Request 提出问题和改进。
+
+项目以 [LICENSE](LICENSE) 中的许可证发布。
