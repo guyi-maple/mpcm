@@ -7,14 +7,12 @@
 ```sh
 WORK_DIR=$(mktemp -d)
 cd "$WORK_DIR"
+export MPCM_CONFIG="$WORK_DIR/.mpcm/providers.yaml"
 git init -q
-mpcm provider task connect yaml --path "$WORK_DIR/tasks.yaml"
-mpcm provider coordination connect git --path "$WORK_DIR"
-mpcm provider storage connect file --path "$WORK_DIR/storage"
 mpcm provider task check
 ```
 
-配置默认写在当前目录的 `.mpcm/providers.yaml`。本例执行后请继续在同一目录运行命令。
+本例通过 `MPCM_CONFIG` 将配置固定在临时目录中。CLI 默认把任务写入 `.mpcm/tasks.yaml`，使用刚初始化的 Git 仓库协调写入，并将设计和迭代数据保存在 `.mpcm/`。接下来的命令请在同一目录和 Shell 中运行。[Provider 默认行为](../README.md#支持的-provider-与默认行为)
 
 ## 2. 创建迭代和设计
 

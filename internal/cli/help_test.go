@@ -16,8 +16,11 @@ func TestHelpAndProviderCompletionWithoutConfiguration(t *testing.T) {
 		want string
 	}{
 		{[]string{"provider", "task", "--help"}, "project search"},
+		{[]string{"provider", "task", "--help"}, "Default: yaml"},
 		{[]string{"provider", "task", "connect", "--help"}, "yaml, ones"},
 		{[]string{"__complete", "provider", "task", "connect", ""}, "ones"},
+		{[]string{"__complete", "provider", "task", "connect", ""}, "yaml"},
+		{[]string{"__complete", "provider", "task", "connect", "yaml", "--pa"}, "--path"},
 		{[]string{"__complete", "provider", "coordination", "connect", "git", "--"}, "--path"},
 		{[]string{"iteration", "--help"}, "Create an iteration"},
 	} {

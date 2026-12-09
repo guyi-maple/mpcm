@@ -16,7 +16,7 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `provider task connect yaml\|ones` | 连接任务 Provider |
+| `provider task connect yaml\|ones` | 指定 YAML 任务文件或连接 ONES。默认使用配置文件旁的 `tasks.yaml` |
 | `provider task info` / `provider task check` | 查看连接 / 自检；ONES 可选 `--requirement ID` 检查当前边 |
 | `provider coordination connect git` / `info` | 配置 / 查看 Git 协调 |
 | `provider storage connect file` / `info` | 配置 / 查看文件存储 |

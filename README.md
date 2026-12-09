@@ -1,33 +1,35 @@
 # MPCM
 
-**面向开发者和 AI Agent 的项目上下文与任务管理 CLI。**
+**面向开发者和 AI Agent 的项目上下文与任务管理工具。**
 
-MPCM 将迭代、设计文档、任务状态和协作租约连接起来，帮助人和 Agent 在共享上下文中拆解、领取、执行和交付任务。它支持从设计驱动任务，也支持接入现有 ONES 需求；MPCM 本身不调用模型。
+MPCM 将设计、迭代、任务和协作租约放进同一工作流程，支持从设计拆分任务，也支持从已有 ONES 需求开始。
 
-[快速开始](doc/getting-started/quickstart.md) · [完整文档](doc/README.md) · [架构设计](doc/architecture.md) · [ONES 接入](doc/guides/ones-setup.md)
+[快速开始](doc/getting-started/quickstart.md) · [完整文档](doc/README.md) · [系统架构](doc/architecture.md) · [ONES 接入](doc/guides/ones-setup.md)
 
-## 工作方式
+## Skill → CLI → Provider
 
-```text
-开发者 / AI Agent
-       ↓
-   MPCM CLI
-       ↓
-   统一任务与协作编排
-       ├── Task Provider          YAML / ONES
-       ├── Coordination Provider  Git 租约与写入协调
-       └── Storage Provider       设计、迭代与归档文件
-```
+1. **Skill 指导 Agent 执行。** [MPCM Skill](skills/mpcm/SKILL.md) 告诉 Agent 如何读取设计、拆分任务、领取租约和处理失败。
+2. **CLI 提供统一入口。** 开发者和 Agent 都可以直接运行 `mpcm`。CLI 负责设计、迭代、任务流转和归档的编排，提供 Shell 补全和 `--formt-json` 输出。需求分析、实现和验证由开发者或 Agent 完成。
+3. **Provider 实现后端能力。** CLI 分别使用任务、协调和存储三类 Provider 读写数据。切换任务后端时，通用命令仍使用同一套迭代、任务和租约模型。
 
-Provider 将任务后端、协调机制和上下文存储分开。多机协作需要访问同一个实际协调仓库和共享数据；外部系统直接写入不受 MPCM 租约保护。详见[系统架构](doc/architecture.md)。
+## 支持的 Provider 与默认行为
 
-## 已实现
+| 类型 | 当前实现 | 未配置时 |
+| --- | --- | --- |
+| 任务 `task` | [YAML](doc/providers/yaml.md)、[ONES](doc/providers/ones.md) | 默认使用 YAML，任务文件位于 Provider 配置文件旁，通常是 `.mpcm/tasks.yaml` |
+| 协调 `coordination` | [Git](doc/providers/git-and-file.md#git-coordination) | 自动发现当前 Git 仓库。仓库发现失败时，需要协调的操作须先连接有效仓库 |
+| 存储 `storage` | [File](doc/providers/git-and-file.md#file-storage) | 使用 Provider 配置文件所在目录，通常是当前目录下的 `.mpcm/` |
 
-- **设计与迭代**：管理迭代、总体设计和章节，将任务关联到相关上下文，完成后生成归档快照。
-- **任务执行**：创建层级任务，使用 `todo → doing → done` 跟踪进度；同级任务完成后尝试逐级完成上级。
-- **协作与恢复**：通过租约、版本和 fencing token 协调写入，并提供中断和结果未知时的恢复流程。
-- **任务后端**：支持本地 YAML 和 ONES；ONES 支持需求驱动创建、迭代同步及可配置的需求状态和流转规则。
-- **Agent 友好**：提供命令行帮助、Shell 补全、`--formt-json` 输出，以及项目自带的 [Agent skill](skills/mpcm/SKILL.md)。
+在 Git 仓库中可直接使用本地模式。要更换 YAML 文件，可运行 `mpcm provider task connect yaml --path /path/to/tasks.yaml`。[配置与数据位置](doc/reference/configuration.md)
+
+## Provider 特殊能力
+
+| Provider | 特有能力 |
+| --- | --- |
+| [YAML](doc/providers/yaml.md) | 把任务和父子关系保存在本地 YAML 文件中，归档后保留任务历史 |
+| [ONES](doc/providers/ones.md) | 绑定远端迭代并同步子任务，基于已有需求或自动创建的承载需求组织任务，按项目工作流推进需求状态 |
+| [Git](doc/providers/git-and-file.md#git-coordination) | 通过专用 Git refs 协调租约和写入，多执行者可访问同一实际仓库共享协调状态 |
+| [File](doc/providers/git-and-file.md#file-storage) | 按迭代保存设计、任务引用和归档快照，持久化归档阶段以支持重试 |
 
 ## 后续方向
 

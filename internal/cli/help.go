@@ -377,8 +377,10 @@ Options:
       --formt-json Output JSON; --path is required
   -h, --help       Show this help
 
-The task file is created when the first task is created. The absolute path is
-saved to .mpcm/providers.yaml, or the file specified by MPCM_CONFIG.
+Use this command to select a task file explicitly. With no task provider
+configured, YAML uses tasks.yaml next to the provider configuration
+(.mpcm/providers.yaml unless MPCM_CONFIG is set). This command saves the
+selected absolute path. The task file is created when the first task is created.
 
 Examples:
   mpcm provider task connect yaml --path /path/to/tasks.yaml

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"mpcm/internal/core"
 	"os"
 	"os/exec"
@@ -10,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestCurrentRepositoryIsDefaultCoordination(t *testing.T) {
+func TestDefaultProviders(t *testing.T) {
 	dir := t.TempDir()
 	repo := filepath.Join(dir, "project")
 	if err := os.Mkdir(repo, 0700); err != nil {
@@ -20,7 +21,9 @@ func TestCurrentRepositoryIsDefaultCoordination(t *testing.T) {
 		t.Fatalf("%s %v", b, err)
 	}
 	t.Chdir(repo)
-	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "state", "providers.yaml"))
+	configPath := filepath.Join("..", "state", "providers.yaml")
+	taskPath := filepath.Join(dir, "state", "tasks.yaml")
+	t.Setenv("MPCM_CONFIG", configPath)
 	run := func(args ...string) string {
 		t.Helper()
 		var out, errout bytes.Buffer
@@ -30,8 +33,28 @@ func TestCurrentRepositoryIsDefaultCoordination(t *testing.T) {
 		}
 		return out.String()
 	}
-	run("provider", "task", "connect", "yaml", "--path", filepath.Join(dir, "tasks.yaml"))
+	if got := run("provider", "task", "info"); !strings.Contains(got, taskPath) {
+		t.Fatal(got)
+	}
+	var info map[string]string
+	if err := json.Unmarshal([]byte(run("provider", "task", "info", "--formt-json")), &info); err != nil || info["path"] != taskPath {
+		t.Fatalf("unexpected default task info: %v, %v", info, err)
+	}
+	if got := run("provider", "task", "check"); !strings.Contains(got, "provider: yaml") {
+		t.Fatal(got)
+	}
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Fatalf("default selection was persisted: %v", err)
+	}
+	if _, err := os.Stat(taskPath); !os.IsNotExist(err) {
+		t.Fatalf("task file created before the first task: %v", err)
+	}
 	run("iteration", "create", "i", "--name", "Iteration")
+	run("iteration", "current", "i")
+	run("task", "create", "--title", "Default YAML task")
+	if got := run("task", "list"); !strings.Contains(got, "Default YAML task") {
+		t.Fatal(got)
+	}
 	run("iteration", "bind", "i", "--provider-iteration", "remote")
 	if got := run("provider", "coordination", "info"); !strings.Contains(got, filepath.Join(repo, ".git")) {
 		t.Fatal(got)
@@ -39,13 +62,18 @@ func TestCurrentRepositoryIsDefaultCoordination(t *testing.T) {
 	if got := run("iteration", "binding", "i"); !strings.Contains(got, "remote") {
 		t.Fatal(got)
 	}
-	// 未显式连接时不应悄悄把默认仓库写入配置。
-	config, err := os.ReadFile(filepath.Join(dir, "state", "providers.yaml"))
+	// 默认项由运行时解析，切换迭代时无需将它们固化到配置。
+	config, err := os.ReadFile(configPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(config), "coordination:") {
+	if strings.Contains(string(config), "coordination:") || strings.Contains(string(config), "task:") {
 		t.Fatalf("unexpected persistent selection: %s", config)
+	}
+	// 显式连接同一文件时，任务仍属于原来的迭代。
+	run("provider", "task", "connect", "yaml", "--path", taskPath)
+	if got := run("task", "list"); !strings.Contains(got, "Default YAML task") {
+		t.Fatal(got)
 	}
 	run("provider", "coordination", "connect", "git", "--formt-json")
 	status, err := exec.Command("git", "status", "--porcelain").Output()

@@ -2,7 +2,7 @@
 
 ## 单机
 
-本地 YAML、文件存储和 Git 协调适合个人试用。配置默认位于执行目录的 `.mpcm/providers.yaml`；在同一目录启动 CLI，或为不同目录设置同一个 `MPCM_CONFIG`。
+本地 YAML、文件存储和 Git 协调适合个人试用。配置默认位于执行目录的 `.mpcm/providers.yaml`；默认任务文件位于配置文件旁的 `tasks.yaml`。在同一目录启动 CLI，或为不同目录设置同一个 `MPCM_CONFIG`。需要自定义位置时，可分别连接各 Provider。
 
 ```sh
 mpcm provider task connect yaml --path /absolute/path/tasks.yaml

@@ -202,13 +202,13 @@ func TestProviderSpecificCommandsAndHelp(t *testing.T) {
 		code := ExecuteWithService(args, strings.NewReader(""), &out, &stderr, core.Service{})
 		return code, out.String(), stderr.String()
 	}
-	if code, _, _ := run("provider", "task", "info"); code == 0 {
-		t.Fatal("unconfigured provider accepted")
+	if code, out, err := run("provider", "task", "info"); code != 0 || !strings.Contains(out, filepath.Join(dir, "tasks.yaml")) {
+		t.Fatalf("default provider info: %d %q %q", code, out, err)
 	}
 	if code, out, err := run("provider", "task", "connect", "yaml", "--help"); code != 0 || !strings.Contains(out, "path") {
 		t.Fatalf("provider connect help: %d %q %q", code, out, err)
 	}
-	path := filepath.Join(dir, "tasks.yaml")
+	path := filepath.Join(dir, "custom-tasks.yaml")
 	if code, _, err := run("provider", "task", "connect", "yaml", "--path", path); code != 0 {
 		t.Fatal(err)
 	}

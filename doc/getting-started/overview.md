@@ -4,6 +4,8 @@ MPCM（`mpcm`）把设计上下文和任务执行过程放在统一 CLI 中。�
 
 它适用于需要多个执行者共享任务进度和设计上下文的项目，尤其适合将设计文档拆解为可执行任务、或从已有 ONES 需求整理设计的场景。
 
+开发者可以直接操作 CLI，Agent 可以加载 [MPCM Skill](../../skills/mpcm/SKILL.md) 获取调用指导。两者使用同一套 CLI 命令，由 CLI 调用任务、协调和存储 Provider。参见[系统架构](../architecture.md)和 [Provider 默认行为](../README.md#支持的-provider-与默认行为)。
+
 ## 能做什么
 
 - 管理本地迭代、当前迭代及远端迭代绑定。

@@ -1,31 +1,33 @@
 # 系统架构
 
-MPCM 将命令编排与后端实现分离。CLI 不需要知道任务存储的具体格式，但必须通过明确的 Provider 能力完成读取、协调和持久化。
+MPCM 的使用链路是 **Skill → CLI → Provider**。Skill 提供执行指导，CLI 编排通用操作，Provider 将这些操作落实到具体后端。开发者也可以直接调用 CLI。
 
 ```mermaid
 flowchart LR
-    User[开发者 / AI Agent] --> CLI[MPCM CLI]
+    Agent[AI Agent] --> Skill[MPCM Skill]
+    Skill -->|指导 Agent 调用| CLI[MPCM CLI]
+    User[开发者] --> CLI
     CLI --> Core[Core 服务与迭代编排]
     Core --> Task[Task Provider]
     Core --> Coord[Coordination Provider]
     Core --> Store[Storage Provider]
     Task --> YAML[YAML 文件]
     Task --> ONES[ONES MCP]
-    Coord --> Git[共享 Git 仓库 refs]
+    Coord --> Git[Git 仓库 refs]
     Store --> Files[文件存储]
 ```
 
-## 职责
+## 各层职责
 
-| 层 | 主要职责 | 不负责 |
-| --- | --- | --- |
-| CLI | 参数、输出、迭代锁、Provider 专属命令、任务上推 | 调用模型或保证外部客户端遵循锁 |
-| Core | 统一任务协议、租约写入流程、迭代和归档编排 | 假设不同后端存在跨系统事务 |
-| Task Provider | 任务、状态映射、版本、后端自检和可选迭代能力 | 保存 CLI 的设计章节引用 |
-| Coordination Provider | 租约、写入预留、恢复 | 同步设计和任务文件 |
-| Storage Provider | 设计、引用、迭代、绑定、归档 | 代替 Task Provider 修改任务 |
+| 层 | 职责 |
+| --- | --- |
+| Skill | Agent 加载[操作指导](../skills/mpcm/SKILL.md)，按任务读取参考资料，并在分析、拆解、执行及恢复时调用 CLI |
+| CLI | 提供通用命令、参数校验、输出和 Provider 专属命令入口。CLI 和 Core 一起编排迭代锁、任务流转、上级自动完成和归档 |
+| Task Provider | 读写任务、映射统一状态、提供版本和自检，并按后端能力支持迭代同步等操作 |
+| Coordination Provider | 管理任务租约、迭代锁、写入预留和恢复 |
+| Storage Provider | 保存迭代与成员、远端绑定、设计与章节引用、归档快照与阶段 |
 
-代码入口为 `cmd/mpcm`；主要契约位于 `internal/core`，实现分别位于 `internal/yamltask`、`internal/onestask`、`internal/gitcoordination` 和 `internal/filestorage`。具体扩展点见 [Provider 契约](development/provider-contracts.md)。
+CLI 入口为 `cmd/mpcm`，Core 契约位于 `internal/core`，`internal/providerconfig` 根据项目配置组装 Provider。各实现位于 `internal/yamltask`、`internal/onestask`、`internal/gitcoordination` 和 `internal/filestorage`。参见[支持的 Provider 与默认行为](README.md#支持的-provider-与默认行为)和 [Provider 契约](development/provider-contracts.md)。
 
 ## 数据流
 

@@ -1,6 +1,25 @@
 # MPCM 文档
 
-MPCM 是一个面向开发者和 AI Agent 的设计与任务管理 CLI。它将迭代、设计章节、任务状态和协作租约连接起来；任务可以保存在本地 YAML，也可以接入 ONES。CLI 不调用模型，需求分析和任务拆解由人或 Agent 完成。
+## Skill → CLI → Provider
+
+- **Skill** 指导 Agent 读取项目上下文、拆解和领取任务、处理失败。[Agent 使用指南](guides/ai-agents.md)
+- **CLI** 是开发者和 Agent 共用的入口，编排迭代、设计、任务流转和归档。[系统架构](architecture.md)
+- **Provider** 分别实现任务数据、协作协调和上下文存储，可以独立配置。[配置与数据](reference/configuration.md)
+
+## 支持的 Provider 与默认行为
+
+| 类型 | 支持的实现 | 未配置时 |
+| --- | --- | --- |
+| Task | [YAML](providers/yaml.md)、[ONES](providers/ones.md) | 默认使用 YAML，任务文件为配置文件旁的 `tasks.yaml`，通常是 `.mpcm/tasks.yaml` |
+| Coordination | [Git](providers/git-and-file.md#git-coordination) | 从当前目录发现 Git 仓库。发现失败时，依赖协调的操作须先连接有效仓库 |
+| Storage | [File](providers/git-and-file.md#file-storage) | 使用 Provider 配置文件所在目录。配置文件默认为 `.mpcm/providers.yaml` |
+
+## Provider 特殊能力
+
+- [YAML](providers/yaml.md)支持本地任务文件、层级任务和保留历史的归档。
+- [ONES](providers/ones.md)支持远端迭代同步、需求驱动建任务和需求状态流转。[接入 ONES](guides/ones-setup.md) · [ONES 工作流](guides/ones-workflows.md) · [ONES 专属命令](reference/ones-cli.md)
+- [Git](providers/git-and-file.md#git-coordination)将协调记录放在 Git refs 中。[本地与多机协作](guides/collaboration.md)
+- [File](providers/git-and-file.md#file-storage)保存迭代设计、引用及可恢复的归档状态。[归档与恢复](guides/archive-and-recovery.md)
 
 ## 开始使用
 
@@ -12,23 +31,11 @@ MPCM 是一个面向开发者和 AI Agent 的设计与任务管理 CLI。它将�
 
 - [核心概念](concepts/model.md)：迭代、设计、任务、状态及 Provider。
 - [租约与协作](concepts/coordination.md)：写入保护、fencing token 和协作范围。
-- [系统架构](architecture.md)：模块、数据流与一致性边界。
 
 ## 使用指南
 
 - [管理迭代和设计](guides/iterations-and-design.md)
 - [执行任务与自动完成上级](guides/tasks-and-hierarchy.md)
-- [归档与恢复](guides/archive-and-recovery.md)
-- [让 AI Agent 使用 MPCM](guides/ai-agents.md)
-- [接入 ONES](guides/ones-setup.md)
-- [ONES 需求驱动与工作流](guides/ones-workflows.md)
-- [本地与多机协作](guides/collaboration.md)
-
-## Provider
-
-- [YAML 任务 Provider](providers/yaml.md)
-- [ONES 任务 Provider](providers/ones.md)
-- [Git 协调与文件存储](providers/git-and-file.md)
 
 ## 参考与开发
 
@@ -38,4 +45,4 @@ MPCM 是一个面向开发者和 AI Agent 的设计与任务管理 CLI。它将�
 - [Provider 契约](development/provider-contracts.md)
 - [构建、测试与贡献](development/contributing.md)
 
-以上页面面向当前源码版本。命令的完整参数以 `mpcm <command> --help` 为准；所有链接均为仓库内相对路径，适合后续整理为站点导航。
+以上页面面向当前源码版本。命令的完整参数以 `mpcm <command> --help` 为准。

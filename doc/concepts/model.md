@@ -18,7 +18,7 @@ CLI 统一状态为 `todo`、`doing`、`done`；完成任务不可继续修改�
 
 ## Provider
 
-- **Task Provider**：任务读写、状态、自检；内置 YAML 和 ONES。
+- **Task Provider**：任务读写、状态、自检；内置 YAML 和 ONES，默认使用 YAML。
 - **Coordination Provider**：任务租约、写入预留和恢复；内置 Git。
 - **Storage Provider**：设计、引用、迭代、绑定和归档；内置文件实现。
 

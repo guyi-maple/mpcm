@@ -1,11 +1,17 @@
 # ONES Task Provider
 
-ONES Provider 使用 MCP，将配置的“子任务”工作项适配为 CLI 任务；需求是外部父工作项。版本来自 ONES 的 `serverUpdateStamp`，任务统一状态通过类别和显式状态 ID 映射得到。读取详细信息、工作流查询及执行均依赖 ONES 权限和网络。
+ONES Provider 通过 MCP 读写 ONES，把配置的子任务工作项映射为 MPCM 任务，并将需求作为外部父工作项。需要显式[连接 ONES](../guides/ones-setup.md)，并具备相应的项目权限。
 
-- [接入、状态映射与迭代绑定](../guides/ones-setup.md)
-- [需求驱动、业务步骤与路径配置](../guides/ones-workflows.md)
-- [ONES 专属命令](../reference/ones-cli.md)
+## 特殊能力
 
-当前 MCP 提供指定工作项当前状态的可执行流转，不提供按类型查询完整状态流转图。CLI 不推断未观察到的路径；自检会标记 `unverified`，执行前逐步核对工作流。查询有分页和数量上限，结果不完整时应中止并核对。
+| 能力 | 行为 |
+| --- | --- |
+| 绑定与同步迭代 | 将本地迭代绑定到 ONES 迭代。使用 `mpcm task sync` 把远端子任务加入本地迭代成员 |
+| 从设计创建任务 | 使用通用命令 `mpcm task create` 创建顶层任务时，自动为当前迭代创建或复用承载需求 |
+| 从已有需求创建任务 | 查询迭代需求及其描述，在指定需求下创建子任务，再同步到本地迭代 |
+| 推进需求工作流 | 可批量推进评审状态。领取子任务会检查需求状态，并在需要时尝试推进至研发中。直接一级子任务全部完成时，尝试将需求推进至研发完成 |
+| 适配项目状态 | 通过状态 ID 映射子任务的 `todo / doing / done`。独立配置需求业务步骤对应的状态名称及中间流转路径 |
 
-Token 从用户提供的本地文件读取；不可将凭证放在命令输出、Git 或文档中。ONES 外部并发写入不受本地 CLI 租约完全约束。
+ONES 子任务版本来自 `serverUpdateStamp`。MCP 只能查询具体工作项当前状态下可执行的流转，CLI 会逐步核对路径，自检会将无法确认的项目标记为 `unverified`。需求完成检查要求直接子任务查询结果完整。外部客户端的写入仍可能与 CLI 操作并发。
+
+[连接和绑定迭代](../guides/ones-setup.md) · [需求工作流与失败处理](../guides/ones-workflows.md) · [ONES 专属命令](../reference/ones-cli.md)

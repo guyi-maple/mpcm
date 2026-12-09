@@ -27,7 +27,7 @@ func Execute(args []string, out, errOut io.Writer) int {
 	return ExecuteWithService(args, os.Stdin, out, errOut, core.Service{})
 }
 func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s core.Service) int {
-	root := &cobra.Command{Use: "mpcm", Short: "Design and task workflow", Long: "Manage iterations, designs and tasks using configurable task, coordination and storage providers. Configure providers with mpcm provider before starting work. Use --iteration to select a scope and mpcm completion to enable shell completion.", SilenceErrors: true, SilenceUsage: true}
+	root := &cobra.Command{Use: "mpcm", Short: "Design and task workflow", Long: "Manage iterations, designs and tasks using configurable providers. Tasks default to YAML, coordination uses the current Git repository when available, and storage uses local files. Use mpcm provider to inspect or change these settings, --iteration to select a scope, and mpcm completion to enable shell completion.", SilenceErrors: true, SilenceUsage: true}
 	root.SetArgs(args)
 	root.SetIn(in)
 	root.SetOut(out)
@@ -136,6 +136,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			if len(args) == 0 || (len(args) == 1 && (args[0] == "--help" || args[0] == "-h")) {
 				fmt.Fprintf(out, "Usage: mpcm provider %s connect NAME [provider options]\nAvailable providers: %s\nProvider commands depend on the selected provider. Use connect NAME --help for options.\nOptions: --formt-json outputs JSON instead of terminal text.\n", kind, strings.Join(providerNames(kind), ", "))
 				if kind == "task" {
+					fmt.Fprintln(out, "Default: yaml, using tasks.yaml next to the provider configuration (.mpcm/providers.yaml unless MPCM_CONFIG is set).")
 					fmt.Fprintln(out, "Commands: info; check (self-check); ones (ONES-specific commands, including ones project search). Run mpcm provider task ones --help.")
 				} else {
 					fmt.Fprintln(out, "Commands: info")

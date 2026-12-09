@@ -114,13 +114,18 @@ func (c Config) Resolve(s core.Service) (core.Service, error) {
 	} else if s.Storage == nil {
 		s.Storage = filestorage.Provider{Dir: filepath.Dir(Path())}
 	}
-	if c.Task.Name != "" {
-		switch c.Task.Name {
+	if c.Task.Name != "" || s.Tasks == nil {
+		task, err := c.taskSelection()
+		if err != nil {
+			return s, err
+		}
+		switch task.Name {
 		case "yaml":
-			s.Tasks = yamltask.Provider{Path: settingPath(c.Task)}
-			s.TaskNamespace = "yaml:" + settingPath(c.Task)
+			path := settingPath(task)
+			s.Tasks = yamltask.Provider{Path: path}
+			s.TaskNamespace = "yaml:" + path
 		case "ones":
-			settings := c.Task.Settings
+			settings := task.Settings
 			var mapping map[string]string
 			if raw := settings["status_map"]; raw != "" {
 				if err := json.Unmarshal([]byte(raw), &mapping); err != nil {
@@ -140,7 +145,7 @@ func (c Config) Resolve(s core.Service) (core.Service, error) {
 			s.TaskNamespace = "ones:" + settings["url"] + ":" + settings["project"]
 
 		default:
-			return s, fmt.Errorf("unknown task provider %q", c.Task.Name)
+			return s, fmt.Errorf("unknown task provider %q", task.Name)
 		}
 	}
 	if c.Coordination.Name == "" && s.Coordination == nil {
@@ -159,6 +164,19 @@ func (c Config) Resolve(s core.Service) (core.Service, error) {
 	}
 	return s, nil
 }
+
+// 默认路径使用绝对路径，与显式连接同一文件时的任务命名空间保持一致。
+func (c Config) taskSelection() (Selection, error) {
+	if c.Task.Name != "" {
+		return c.Task, nil
+	}
+	path, err := filepath.Abs(filepath.Join(filepath.Dir(Path()), "tasks.yaml"))
+	if err != nil {
+		return Selection{}, err
+	}
+	return Selection{Name: "yaml", Path: path}, nil
+}
+
 func settingPath(s Selection) string {
 	if s.Settings != nil {
 		return s.Settings["path"]
@@ -208,7 +226,10 @@ func command(ctx context.Context, kind, expected string, args []string, in io.Re
 	var selection Selection
 	switch kind {
 	case "task":
-		selection = cfg.Task
+		selection, err = cfg.taskSelection()
+		if err != nil {
+			return err
+		}
 	case "coordination":
 		selection = cfg.Coordination
 		if selection.Name == "" {
