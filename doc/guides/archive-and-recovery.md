@@ -9,7 +9,7 @@ mpcm iteration archive status sprint-1
 mpcm iteration archive show sprint-1
 ```
 
-`check` 只检查，不执行归档。归档要求总体设计非空、所有迭代成员完成，且没有未解决的任务写入。快照包含总体设计、章节、任务内容、父任务 ID 和引用的章节正文。归档成功后清理该迭代活动设计与引用；ONES 保留远端工作项，YAML Provider 将已归档任务从普通列表隐藏。
+`check` 只检查，不执行归档。归档要求总体设计非空、所有迭代成员完成，且没有未解决的任务写入。快照包含总体设计、章节、任务内容、父任务 ID 和引用的章节正文。归档成功后清理该迭代活动设计与引用；ONES 保留远端工作项，YAML Provider 将已归档任务从后端普通列表隐藏；当前 Jira Provider 不支持 `archive run`。
 
 归档有持久化阶段：冻结、保存快照、归档任务、清理源数据、完成。中断后，确认恢复条件并重新运行可从已保存阶段继续；不要假设失败代表没有产生任何结果。
 
@@ -35,4 +35,4 @@ mpcm task lease recover TASK_ID --session SESSION_ID --actor OPERATOR \
 mpcm task lease finish-recovery TASK_ID --confirm-reconciled
 ```
 
-不要盲目重试结果未知的远端创建或流转。自动完成上级失败时，输出可能包含上级租约 `recovery` 凭证；妥善保存，先核对任务租约与迭代锁，再使用 `task cascade`。ONES 需求检查或流转失败时，可在恢复后使用 `provider task ones requirement reconcile`；见 [ONES 工作流](ones-workflows.md)。
+不要盲目重试结果未知的远端创建或流转。自动完成上级失败时，输出可能包含上级租约 `recovery` 凭证；妥善保存，先核对任务租约与迭代锁，再使用 `task cascade`。ONES 流转配置与错误处理见 [ONES 工作流](ones-workflows.md)。

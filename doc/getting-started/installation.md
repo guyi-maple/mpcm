@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/refs/heads/main/ins
 mpcm version
 ```
 
-确保 `~/.local/bin` 在 `PATH` 中。Windows 请从 Releases 选择对应的图形安装程序；Shell 安装脚本不支持 Windows。
+确保 `~/.local/bin` 在 `PATH` 中。发布包目前提供 Linux 和 macOS 的 amd64、arm64 版本。
 
 ## 从源码构建
 
@@ -35,6 +35,6 @@ macOS / Linux 可直接下载并执行卸载脚本，删除其安装的本地命
 curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/refs/heads/main/uninstall.sh | sh
 ```
 
-Windows 使用系统应用卸载入口。卸载脚本不清理项目的任务、设计、Provider 配置或协调仓库，请自行决定如何保留这些数据。
+卸载脚本不清理项目的任务、设计、Provider 配置或协调仓库，请自行决定如何保留这些数据。
 
 下一步：[本地快速开始](quickstart.md)。

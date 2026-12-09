@@ -15,7 +15,7 @@ func TestHelpAndProviderCompletionWithoutConfiguration(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"provider", "task", "--help"}, "project search"},
+		{[]string{"provider", "task", "--help"}, "provider-specific"},
 		{[]string{"provider", "task", "--help"}, "Default: yaml"},
 		{[]string{"provider", "task", "connect", "--help"}, "yaml, ones"},
 		{[]string{"__complete", "provider", "task", "connect", ""}, "ones"},
@@ -39,10 +39,9 @@ func TestEveryCommandHelpWithoutProviders(t *testing.T) {
 		{"provider task", "yaml"}, {"provider coordination", "git"}, {"provider storage", "file"},
 		{"provider task connect", "ones"}, {"provider coordination connect", "git"}, {"provider storage connect", "file"},
 		{"provider task connect yaml", "--path"}, {"provider task connect ones", "--token-file"}, {"provider coordination connect git", "--path"}, {"provider storage connect file", "--path"},
-		{"provider task ones requirement", "list"}, {"provider task ones requirement list", "--iteration"}, {"provider task ones requirement approve", "--iteration"}, {"provider task ones task", "create"}, {"provider task ones task create", "--requirement"}, {"provider task ones iteration", "search"}, {"provider task ones iteration list", "--formt-json"}, {"provider task ones iteration search", "--name"}, {"provider task ones status", "mappings"}, {"provider task ones status list", "status IDs"}, {"provider task ones status mappings", "mappings"}, {"provider task info", "JSON"}, {"provider coordination info", "JSON"}, {"provider storage info", "JSON"},
+		{"provider task ones requirement", "list"}, {"provider task ones requirement list", "--iteration"}, {"provider task ones iteration", "search"}, {"provider task ones iteration list", "--formt-json"}, {"provider task ones iteration search", "--name"}, {"provider task ones status", "mappings"}, {"provider task ones status list", "status IDs"}, {"provider task ones status mappings", "mappings"}, {"provider task info", "JSON"}, {"provider coordination info", "JSON"}, {"provider storage info", "JSON"},
 		{"provider task ones project", "search"}, {"provider task ones project search", "--name"}, {"provider task ones issue-type", "list"}, {"provider task ones issue-type list", "--project"},
-		{"provider task check", "--requirement"}, {"provider task ones workflow", "set-route"}, {"provider task ones workflow show", "steps"}, {"provider task ones workflow set-status", "--step"}, {"provider task ones workflow set-route", "--via"},
-		{"provider task ones requirement reconcile", "--requirement"},
+		{"provider task check", "read-only"}, {"provider task ones check", "--requirement"}, {"provider task ones workflow", "set-route"}, {"provider task ones workflow show", "steps"}, {"provider task ones workflow set-status", "--step"}, {"provider task ones workflow set-route", "--via"},
 		{"iteration", "create"}, {"iteration bind", "--provider-iteration"}, {"iteration binding", "remote"}, {"iteration create", "--name"}, {"iteration current", "configuration"}, {"iteration list", "states"}, {"iteration add-task", "TASK"},
 		{"iteration archive", "archive"}, {"iteration archive run", "snapshot"}, {"iteration archive show", "JSON"}, {"iteration archive lock", "JSON"}, {"iteration archive recover", "--confirm-reconciled"}, {"iteration archive status", "not_started"}, {"iteration archive check", "complete"},
 		{"design", "design"}, {"design get", "overview"}, {"design put", "--section"}, {"task", "lease"}, {"task list", "status"}, {"task sync", "iteration"}, {"task get", "ID"}, {"task children", "direct"}, {"task tree", "hierarchy"}, {"task context", "sections"}, {"task create", "--title"}, {"task refs", "--fence"}, {"task transition", "--from"},
@@ -81,8 +80,6 @@ func TestCompletionWithoutSideEffects(t *testing.T) {
 		{[]string{"__complete", "task", "transition", "--"}, "--credential"},
 		{[]string{"__complete", "task", ""}, "cascade"},
 		{[]string{"__complete", "task", "cascade", "--"}, "--actor"},
-		{[]string{"__complete", "task", "cascade", "--parent-ones"}, "--parent-ones-workflow"},
-		{[]string{"__complete", "task", "transition", "--ones-w"}, "--ones-workflow"},
 		{[]string{"__complete", "provider", "task", "connect", ""}, "yaml"},
 		{[]string{"__complete", "provider", "task", "connect", "ones", "--"}, "--token-file"},
 		{[]string{"__complete", "provider", "task", "connect", "ones", "--project-n"}, "--project-name"},
@@ -117,15 +114,10 @@ func TestConfiguredProviderCompletion(t *testing.T) {
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "workflow", ""}, "set-route"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "workflow", "set-route", "--"}, "--via"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "workflow", "set-status", "--step", ""}, "approved"},
-		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "check", "--"}, "--requirement"},
+		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "check", "--"}, "--requirement"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "iteration", "search", "--"}, "--name"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "requirement", ""}, "list"},
-		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "requirement", ""}, "approve"},
-		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "requirement", ""}, "reconcile"},
-		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "requirement", "reconcile", "--"}, "--requirement"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "workflow", "set-status", "--step", ""}, "development_done"},
-		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "requirement", "approve", "--"}, "--iteration"},
-		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "task", "create", "--"}, "--requirement"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "iteration", "list", "--"}, "--formt-json"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "project", ""}, "search"},
 		{"task:\n  name: ones\n", []string{"__complete", "provider", "task", "ones", "issue-type", "list", "--"}, "--project"},
@@ -219,10 +211,97 @@ func TestONESNamespaceRequiresMatchingProvider(t *testing.T) {
 	if code, _, errout := run("provider", "task", "ones", "info"); code == 0 || !strings.Contains(errout, "current: \"yaml\"") {
 		t.Fatalf("wrong provider: %d %q", code, errout)
 	}
-	if code, _, errout := run("provider", "task", "iteration", "list"); code == 0 || !strings.Contains(errout, "provider task ones") {
+	if code, _, errout := run("provider", "task", "iteration", "list"); code == 0 || !strings.Contains(errout, "unknown task provider command") {
 		t.Fatalf("unqualified command accepted: %d %q", code, errout)
 	}
 	if code, out, errout := run("__complete", "provider", "task", ""); code != 0 || !strings.Contains(out, "ones") || strings.Contains(out, "\niteration\n") {
 		t.Fatalf("top-level completion: %d %q %q", code, out, errout)
+	}
+}
+
+func TestJiraProviderHelpAndCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"provider", "task", "connect", "jira", "--help"}, "--subtask-type"},
+		{[]string{"__complete", "provider", "task", "connect", ""}, "jira"},
+		{[]string{"__complete", "provider", "task", "connect", "jira", "--"}, "--token-file"},
+	} {
+		var out, errout bytes.Buffer
+		code := ExecuteWithService(tc.args, strings.NewReader(""), &out, &errout, core.Service{})
+		if code != 0 || !strings.Contains(out.String(), tc.want) {
+			t.Fatalf("%v: code=%d out=%q err=%q", tc.args, code, out.String(), errout.String())
+		}
+	}
+}
+
+func TestJiraDiscoveryHelpAndCompletion(t *testing.T) {
+	t.Setenv("MPCM_CONFIG", t.TempDir()+"/missing.yaml")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"provider", "task", "jira", "--help"}, "project list"},
+		{[]string{"provider", "task", "jira", "project", "list", "--help"}, "--token-file"},
+		{[]string{"provider", "task", "jira", "issue-type", "list", "--help"}, "--project"},
+		{[]string{"__complete", "provider", "task", ""}, "jira"},
+		{[]string{"__complete", "provider", "task", "jira", ""}, "issue-type"},
+		{[]string{"__complete", "provider", "task", "jira", "project", "list", "--"}, "--token-file"},
+		{[]string{"__complete", "provider", "task", "jira", "project", "list", "--token-file", ""}, ":0"},
+		{[]string{"__complete", "provider", "task", "jira", "issue-type", "list", "--"}, "--project"},
+	} {
+		var out, errout bytes.Buffer
+		code := ExecuteWithService(tc.args, strings.NewReader(""), &out, &errout, core.Service{})
+		if code != 0 || !strings.Contains(out.String(), tc.want) {
+			t.Errorf("%v: %d %q %q", tc.args, code, out.String(), errout.String())
+		}
+	}
+}
+
+func TestJiraWorkflowHelpAndCompletion(t *testing.T) {
+	t.Setenv("MPCM_CONFIG", t.TempDir()+"/missing")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"provider", "task", "jira", "--help"}, "workflow"},
+		{[]string{"provider", "task", "jira", "workflow", "set-status", "--help"}, "--state"},
+		{[]string{"__complete", "provider", "task", "jira", ""}, "workflow"},
+		{[]string{"__complete", "provider", "task", "jira", "workflow", ""}, "set-status"},
+		{[]string{"__complete", "provider", "task", "jira", "workflow", "set-status", "--"}, "--id"},
+		{[]string{"task", "hierarchy-limit", "--help"}, "depth"},
+	} {
+		var out, errout bytes.Buffer
+		code := ExecuteWithService(tc.args, strings.NewReader(""), &out, &errout, core.Service{})
+		if code != 0 || !strings.Contains(out.String(), tc.want) {
+			t.Errorf("%v: %d %q %q", tc.args, code, out.String(), errout.String())
+		}
+	}
+}
+
+func TestJiraStatusHelpAndCompletion(t *testing.T) {
+	t.Setenv("MPCM_CONFIG", t.TempDir()+"/missing")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"provider", "task", "jira", "--help"}, "status list"},
+		{[]string{"provider", "task", "jira", "status", "--help"}, "--issue-type"},
+		{[]string{"provider", "task", "jira", "status", "list", "--help"}, "--formt-json"},
+		{[]string{"__complete", "provider", "task", "jira", ""}, "status"},
+		{[]string{"__complete", "provider", "task", "jira", "status", ""}, "list"},
+		{[]string{"__complete", "provider", "task", "jira", "status", "list", "--"}, "--issue-type"},
+	} {
+		var out, errout bytes.Buffer
+		code := ExecuteWithService(tc.args, strings.NewReader(""), &out, &errout, core.Service{})
+		if code != 0 || !strings.Contains(out.String(), tc.want) {
+			t.Errorf("%v: %d %q %q", tc.args, code, out.String(), errout.String())
+		}
+	}
+	var out, errout bytes.Buffer
+	code := ExecuteWithService([]string{"provider", "task", "jira", "status", "list"}, strings.NewReader(""), &out, &errout, core.Service{})
+	if code == 0 || !strings.Contains(errout.String(), "not connected") {
+		t.Fatalf("%d %q", code, errout.String())
 	}
 }

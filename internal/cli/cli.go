@@ -2,7 +2,6 @@
 package cli
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -52,6 +51,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			return err
 		}
 		iterationRoot = s.Storage
+		s.TaskData, _ = s.Storage.(core.IterationTaskDataStore)
 		iterationTasks, _ = s.Storage.(core.IterationTaskStore)
 		scopeIteration := false
 		for parent := c.Parent(); parent != nil && parent != root; parent = parent.Parent() {
@@ -64,6 +64,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			iterationID = cfg.CurrentIteration
 		}
 		if scopeIteration && iterationID != "" {
+			s.IterationID = iterationID
 			scoped, ok := s.Storage.(core.IterationStorage)
 			if !ok {
 				return fmt.Errorf("storage provider does not support iterations")
@@ -103,7 +104,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 					return err
 				}
 				for _, arg := range args[2:] {
-					if (arg == "--help" || arg == "-h") && providerConnectHelp(out, kind, args[1]) {
+					if (arg == "--help" || arg == "-h") && ((kind == "task" && providerconfig.TaskConnectHelp(args[1], out)) || providerConnectHelp(out, kind, args[1])) {
 						return nil
 					}
 				}
@@ -137,14 +138,14 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 				fmt.Fprintf(out, "Usage: mpcm provider %s connect NAME [provider options]\nAvailable providers: %s\nProvider commands depend on the selected provider. Use connect NAME --help for options.\nOptions: --formt-json outputs JSON instead of terminal text.\n", kind, strings.Join(providerNames(kind), ", "))
 				if kind == "task" {
 					fmt.Fprintln(out, "Default: yaml, using tasks.yaml next to the provider configuration (.mpcm/providers.yaml unless MPCM_CONFIG is set).")
-					fmt.Fprintln(out, "Commands: info; check (self-check); ones (ONES-specific commands, including ones project search). Run mpcm provider task ones --help.")
+					fmt.Fprintln(out, "Commands: info; check (self-check); provider-specific commands. Run mpcm provider task NAME --help.")
 				} else {
 					fmt.Fprintln(out, "Commands: info")
 				}
 				// 已连接的通用 info 仍显示后端提供的简要帮助。
 				if kind != "task" {
 					_ = providerconfig.Command(c.Context(), kind, []string{"--help"}, in, out)
-				} else if cfg, err := providerconfig.Load(); err == nil && cfg.Task.Name == "yaml" {
+				} else {
 					_ = providerconfig.Command(c.Context(), kind, []string{"--help"}, in, out)
 				}
 				return nil
@@ -152,12 +153,11 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			if kind == "task" && len(args) > 0 && args[0] == "check" && !(len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
 				fs := flag.NewFlagSet("task check", flag.ContinueOnError)
 				fs.SetOutput(errOut)
-				requirement := fs.String("requirement", "", "ONES requirement ID for checking its current executable workflows")
 				if err := fs.Parse(args[1:]); err != nil {
 					return err
 				}
 				if fs.NArg() != 0 {
-					return fmt.Errorf("task check takes no positional arguments")
+					return errors.New("task check takes no positional arguments")
 				}
 				cfg, err := providerconfig.Load()
 				if err != nil {
@@ -170,18 +170,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 				if s.Tasks == nil {
 					return core.ErrNotConfigured
 				}
-				var report core.TaskProviderCheck
-				if *requirement != "" {
-					checker, ok := s.Tasks.(interface {
-						SelfCheckRequirement(context.Context, string) (core.TaskProviderCheck, error)
-					})
-					if !ok {
-						return fmt.Errorf("--requirement requires ONES task provider")
-					}
-					report, err = checker.SelfCheckRequirement(c.Context(), *requirement)
-				} else {
-					report, err = s.Tasks.SelfCheck(c.Context())
-				}
+				report, err := s.Tasks.SelfCheck(c.Context())
 				if err != nil {
 					return err
 				}
@@ -193,26 +182,11 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 				}
 				return nil
 			}
-			if kind == "task" && len(args) > 0 && args[0] == "ones" {
-				sub := args[1:]
-				if len(sub) == 0 || (len(sub) == 1 && (sub[0] == "--help" || sub[0] == "-h")) {
-					_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones COMMAND [options]\n\nONES commands:\n  info             Show ONES configuration\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  requirement list List iteration requirements\n  requirement approve Approve all iteration requirements\n  requirement reconcile Recheck and complete a requirement\n  task create      Create subtask under requirement\n  workflow         Show or configure requirement workflow\n  status list      List project status IDs\n  status mappings  Show configured status mappings\n\nOptions:\n      --formt-json  Output JSON instead of terminal text")
-					return err
-				}
-				if providerHelp(out, kind, args) {
-					return nil
-				}
-				if len(sub) >= 2 && ((sub[0] == "task" && sub[1] == "create") || (sub[0] == "requirement" && (sub[1] == "approve" || sub[1] == "reconcile"))) {
-					cfg, err := providerconfig.Load()
-					if err != nil {
-						return err
-					}
-					return guardONESCreate(c.Context(), cfg, s, sub, func() error { return providerconfig.CommandNamed(c.Context(), kind, "ones", sub, in, out) })
-				}
-				return providerconfig.CommandNamed(c.Context(), kind, "ones", sub, in, out)
+			if kind == "task" && len(args) > 0 && providerconfig.HasTaskCommand(args[0]) {
+				return providerconfig.TaskCommand(c.Context(), args[0], args[1:], in, out)
 			}
 			if kind == "task" && len(args) > 0 && args[0] != "info" && args[0] != "check" {
-				return fmt.Errorf("unknown task provider command %q; ONES-specific commands use mpcm provider task ones", args[0])
+				return fmt.Errorf("unknown task provider command %q", args[0])
 			}
 			if providerHelp(out, kind, args) {
 				return nil
@@ -285,7 +259,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if jsonMode {
 			return output.Write(out, true, t)
 		}
-		_, e := fmt.Fprintf(out, "id: %s\ntitle: %s\nstatus: %s\n", t.ID, t.Title, t.Status)
+		_, e := fmt.Fprintf(out, "id: %s\ntype: %s\ntitle: %s\nstatus: %s\n", t.ID, t.Type, t.Title, t.Status)
 		if e != nil {
 			return e
 		}
@@ -294,11 +268,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 				return e
 			}
 		}
-		if t.ProviderStatus != "" {
-			if _, e = fmt.Fprintf(out, "provider-status: %s\n", t.ProviderStatus); e != nil {
-				return e
-			}
-		}
+
 		_, e = fmt.Fprintf(out, "version: %s\ndesign-refs: %s\ndescription:\n%s\n", t.Version, strings.Join(t.DesignRefs, ", "), t.Description)
 		return e
 	}
@@ -422,11 +392,24 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if iterationTasks == nil || s.TaskNamespace == "" {
 			return core.NotApplied(core.ErrNotConfigured)
 		}
-		existing, err := s.Get(c.Context(), a[1])
+		existing, err := s.Tasks.Get(c.Context(), a[1])
 		if err != nil {
 			return core.NotApplied(err)
 		}
+		if err := core.ValidateTaskShape(existing); err != nil {
+			return core.NotApplied(err)
+		}
 		if existing.ParentID != "" {
+			if s.TaskData == nil {
+				return core.NotApplied(core.ErrNotConfigured)
+			}
+			parent, err := s.TaskData.GetTaskData(c.Context(), a[0], s.TaskNamespace, existing.ParentID)
+			if err != nil {
+				return core.NotApplied(err)
+			}
+			if parent.Type != core.TaskRequirement {
+				return core.NotApplied(errors.New("parent must be a requirement"))
+			}
 			ids, err := iterationTasks.ListIterationTasks(c.Context(), a[0], s.TaskNamespace)
 			if err != nil {
 				return core.NotApplied(err)
@@ -441,6 +424,12 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			if !found {
 				return core.NotApplied(fmt.Errorf("parent task %q must be associated with iteration %q first", existing.ParentID, a[0]))
 			}
+		}
+		if s.TaskData == nil {
+			return core.NotApplied(core.ErrNotConfigured)
+		}
+		if err := s.TaskData.PutTaskData(c.Context(), a[0], s.TaskNamespace, existing); err != nil {
+			return err
 		}
 		if err := iterationTasks.AddIterationTask(c.Context(), a[0], s.TaskNamespace, a[1]); err != nil {
 			return err
@@ -479,17 +468,19 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if iterationTasks == nil || s.TaskNamespace == "" {
 			return core.ErrNotConfigured
 		}
-		completion, ok := s.Tasks.(core.TaskCompletionProvider)
-		if !ok {
-			return fmt.Errorf("task provider does not support completion checks")
+		if s.TaskData == nil {
+			return core.ErrNotConfigured
 		}
-		ids, err := iterationTasks.ListIterationTasks(c.Context(), a[0], s.TaskNamespace)
+		tasks, err := s.TaskData.ListTaskData(c.Context(), a[0], s.TaskNamespace)
 		if err != nil {
 			return err
 		}
-		if err = core.CheckIterationTasksComplete(c.Context(), completion, ids); err != nil {
-			return err
+		for _, task := range tasks {
+			if task.Status != core.StatusDone {
+				return fmt.Errorf("task %q is not complete", task.ID)
+			}
 		}
+		ids := tasks
 		if jsonMode {
 			return output.Write(out, true, map[string]any{"complete": true, "task_count": len(ids), "archived": false})
 		}
@@ -562,28 +553,27 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	guardWrite(put, false)
 	design.AddCommand(put)
 	task := &cobra.Command{Use: "task", Short: "Manage tasks"}
+	task.AddCommand(&cobra.Command{Use: "hierarchy-limit", Short: "Show task hierarchy depth supported by the provider", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		if s.Tasks == nil {
+			return core.ErrNotConfigured
+		}
+		h := s.Tasks.Hierarchy()
+		if jsonMode {
+			return output.Write(out, true, h)
+		}
+		if !h.Known {
+			_, err := fmt.Fprintln(out, "maximum depth: unknown")
+			return err
+		}
+		if h.MaxDepth == 0 {
+			_, err := fmt.Fprintln(out, "maximum depth: unlimited")
+			return err
+		}
+		_, err := fmt.Fprintf(out, "maximum depth: %d (top-level task is level 1)\n", h.MaxDepth)
+		return err
+	}})
 	root.AddCommand(task)
-	listIterationTasks := func(c *cobra.Command) ([]core.Task, error) {
-		if iterationID == "" {
-			return s.List(c.Context())
-		}
-		if iterationTasks == nil {
-			return nil, core.ErrNotConfigured
-		}
-		ids, err := iterationTasks.ListIterationTasks(c.Context(), iterationID, s.TaskNamespace)
-		if err != nil {
-			return nil, err
-		}
-		tasks := make([]core.Task, 0, len(ids))
-		for _, id := range ids {
-			v, err := s.Get(c.Context(), id)
-			if err != nil {
-				return nil, err
-			}
-			tasks = append(tasks, v)
-		}
-		return tasks, nil
-	}
+	listIterationTasks := func(c *cobra.Command) ([]core.Task, error) { return s.List(c.Context()) }
 	syncCmd := &cobra.Command{Use: "sync", Short: "Import tasks from the selected provider iteration", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if iterationID == "" {
 			return core.NotApplied(fmt.Errorf("no current iteration; use mpcm iteration current ID"))
@@ -607,8 +597,44 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if err != nil {
 			return core.NotApplied(err)
 		}
+		if s.TaskData == nil {
+			return core.NotApplied(core.ErrNotConfigured)
+		}
+		existing, err := s.TaskData.ListTaskData(c.Context(), iterationID, s.TaskNamespace)
+		if err != nil {
+			return core.NotApplied(err)
+		}
+		byID := map[string]core.Task{}
+		for _, t := range existing {
+			byID[t.ID] = t
+		}
+		seen := map[string]bool{}
+		for _, t := range tasks {
+			if err := core.ValidateTaskShape(t); err != nil {
+				return core.NotApplied(fmt.Errorf("invalid synced task %q: %w", t.ID, err))
+			}
+			if seen[t.ID] {
+				return core.NotApplied(fmt.Errorf("duplicate synced task %q", t.ID))
+			}
+			seen[t.ID] = true
+			byID[t.ID] = t
+		}
+		for _, t := range tasks {
+			if t.Type == core.TaskSubtask {
+				parent, ok := byID[t.ParentID]
+				if !ok || parent.Type != core.TaskRequirement || parent.ParentID != "" {
+					return core.NotApplied(fmt.Errorf("subtask %q has no local requirement parent %q", t.ID, t.ParentID))
+				}
+			}
+		}
 		count := 0
 		for _, t := range tasks {
+			if s.TaskData == nil {
+				return core.NotApplied(core.ErrNotConfigured)
+			}
+			if err = s.TaskData.PutTaskData(c.Context(), iterationID, s.TaskNamespace, t); err != nil {
+				return fmt.Errorf("sync local task %q: %w", t.ID, err)
+			}
 			if err = iterationTasks.AddIterationTask(c.Context(), iterationID, s.TaskNamespace, t.ID); err != nil {
 				if count > 0 {
 					return fmt.Errorf("sync stopped after %d tasks; task %q could not be associated: %v", count, t.ID, err)
@@ -634,7 +660,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			return output.Write(out, true, tasks)
 		}
 		for _, t := range tasks {
-			if _, err = fmt.Fprintf(out, "%s\t%s\t%s\t%s\n", t.ID, t.Status, t.Version, strconv.Quote(t.Title)); err != nil {
+			if _, err = fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\n", t.ID, t.Type, t.Status, t.Version, strconv.Quote(t.Title)); err != nil {
 				return err
 			}
 		}
@@ -758,9 +784,17 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			if err := requireIterationTask(c, parentID); err != nil {
 				return core.NotApplied(err)
 			}
-			if _, err := s.Get(c.Context(), parentID); err != nil {
+			parent, err := s.Get(c.Context(), parentID)
+			if err != nil {
 				return core.NotApplied(fmt.Errorf("parent task: %w", err))
 			}
+			if parent.Type != core.TaskRequirement {
+				return core.NotApplied(errors.New("parent must be a requirement"))
+			}
+		}
+		taskType := core.TaskRequirement
+		if parentID != "" {
+			taskType = core.TaskSubtask
 		}
 		if provider, ok := s.Tasks.(core.IterationTaskProvider); ok {
 			store, ok := iterationRoot.(core.IterationBindingStore)
@@ -774,64 +808,22 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			if !found {
 				return core.NotApplied(fmt.Errorf("no task provider iteration binding for %q; use mpcm iteration bind %s --provider-iteration ID", iterationID, iterationID))
 			}
-			if actualParent == "" {
-				if carrierProvider, ok := s.Tasks.(core.IterationCarrierProvider); ok {
-					carriers, ok := iterationRoot.(core.IterationCarrierStore)
-					if !ok {
-						return core.NotApplied(fmt.Errorf("storage provider does not support iteration carriers"))
-					}
-					carrier, found, err := carriers.GetIterationCarrier(c.Context(), iterationID, s.TaskNamespace)
-					if err != nil {
-						return core.NotApplied(err)
-					}
-					if !found {
-						iterations, ok := iterationRoot.(core.IterationStore)
-						if !ok {
-							return core.NotApplied(core.ErrNotConfigured)
-						}
-						items, err := iterations.ListIterations(c.Context())
-						if err != nil {
-							return core.NotApplied(err)
-						}
-						name := ""
-						for _, item := range items {
-							if item.ID == iterationID {
-								name = item.Name
-								break
-							}
-						}
-						if name == "" {
-							return core.NotApplied(fmt.Errorf("iteration %q not found", iterationID))
-						}
-						carrier, err = carrierProvider.CreateCarrierRequirement(c.Context(), binding, name)
-						if err != nil {
-							return err
-						}
-						if err = carriers.PutIterationCarrier(c.Context(), iterationID, s.TaskNamespace, carrier); err != nil {
-							return fmt.Errorf("ONES carrier requirement %q was created but could not be saved; reconcile before retrying: %w", carrier, err)
-						}
-						if status, ok := s.Tasks.(core.RequirementStatusProvider); ok {
-							if err = status.ApproveCarrierRequirement(c.Context(), carrier); err != nil {
-								return fmt.Errorf("carrier requirement %q saved but approval failed; reconcile its status before retrying: %w", carrier, err)
-							}
-						}
-					} else if status, ok := s.Tasks.(core.RequirementStatusProvider); ok {
-						if err = status.CheckCarrierRequirement(c.Context(), carrier); err != nil {
-							return core.NotApplied(err)
-						}
-					}
-					actualParent = carrier
-				}
-			}
-			v, e = provider.CreateInIteration(c.Context(), core.Task{Title: title, Description: d, ParentID: actualParent}, binding)
+
+			v, e = provider.CreateInIteration(c.Context(), core.Task{Type: taskType, Title: title, Description: d, ParentID: actualParent}, binding)
 		} else {
-			v, e = s.Create(c.Context(), core.Task{Title: title, Description: d, ParentID: parentID})
+			v, e = s.Create(c.Context(), core.Task{Type: taskType, Title: title, Description: d, ParentID: parentID})
 		}
 		if e != nil {
 			return e
 		}
 		if v.ParentID != actualParent {
 			return fmt.Errorf("task %q was created but its parent is %q instead of %q; reconcile before retrying", v.ID, v.ParentID, actualParent)
+		}
+		if s.TaskData == nil {
+			return fmt.Errorf("task %q created but local storage unavailable", v.ID)
+		}
+		if e = s.TaskData.PutTaskData(c.Context(), iterationID, s.TaskNamespace, v); e != nil {
+			return fmt.Errorf("task %q created but local storage failed: %w", v.ID, e)
 		}
 		if e = iterationTasks.AddIterationTask(c.Context(), iterationID, s.TaskNamespace, v.ID); e != nil {
 			// Creation succeeded, so surface the task ID for reconciliation.
@@ -864,22 +856,18 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	ref.Flags().StringArrayVar(&refs, "ref", nil, "design section ID, repeatable")
 	guardWrite(ref, false)
 	task.AddCommand(ref)
-	var actor, expected, from, to, workflowID, parentWorkflowID string
+	var actor, expected, from, to string
 	tr := &cobra.Command{Use: "transition ID", Short: "Change task status under a lease", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
 		if err := requireIterationTask(c, a[0]); err != nil {
 			return core.NotApplied(err)
 		}
-		if workflowID != "" || parentWorkflowID != "" {
-			if _, ok := s.Tasks.(interface{ SupportsWorkflowSelection() }); !ok {
-				return core.NotApplied(fmt.Errorf("ONES workflow selection requires ONES task provider"))
-			}
-		}
-		v, e := s.Transition(c.Context(), core.Transition{TaskID: a[0], ExpectedVersion: expected, Actor: actor, From: from, To: to, WorkflowID: workflowID}, credential, fence)
+
+		v, e := s.Transition(c.Context(), core.Transition{TaskID: a[0], ExpectedVersion: expected, Actor: actor, From: core.TaskStatus(from), To: core.TaskStatus(to)}, credential, fence)
 		if e != nil {
 			return e
 		}
 		if v.Status == core.StatusDone {
-			result, cascadeErr := cascadeParents(c.Context(), s, iterationTasks, iterationID, v, actor, parentWorkflowID)
+			result, cascadeErr := cascadeParents(c.Context(), s, iterationTasks, iterationID, v, actor)
 			printErr := printCascade(v, result)
 			if cascadeErr != nil {
 				return errors.Join(fmt.Errorf("task %q completed; automatic parent completion stopped; use task cascade %s --actor %s after reconciliation: %w", v.ID, v.ID, actor, cascadeErr), printErr)
@@ -894,20 +882,14 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 	tr.Flags().StringVar(&expected, "version", "", "expected version")
 	tr.Flags().StringVar(&from, "from", "", "expected unified status: todo, doing, or done")
 	tr.Flags().StringVar(&to, "to", "", "target unified status: todo, doing, or done")
-	tr.Flags().StringVar(&workflowID, "ones-workflow", "", "explicit ONES workflow ID when multiple workflows match")
-	tr.Flags().StringVar(&parentWorkflowID, "parent-ones-workflow", "", "explicit ONES workflow ID for completing parent tasks")
 	guardWrite(tr, false)
 	task.AddCommand(tr)
-	var cascadeActor, cascadeWorkflowID string
+	var cascadeActor string
 	cascade := &cobra.Command{Use: "cascade ID", Short: "Retry automatic completion of parent tasks", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, a []string) error {
 		if strings.TrimSpace(cascadeActor) == "" {
 			return core.NotApplied(errors.New("--actor is required"))
 		}
-		if cascadeWorkflowID != "" {
-			if _, ok := s.Tasks.(interface{ SupportsWorkflowSelection() }); !ok {
-				return core.NotApplied(fmt.Errorf("--parent-ones-workflow requires ONES task provider"))
-			}
-		}
+
 		if err := requireIterationTask(c, a[0]); err != nil {
 			return core.NotApplied(err)
 		}
@@ -915,7 +897,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if err != nil {
 			return core.NotApplied(err)
 		}
-		result, cascadeErr := cascadeParents(c.Context(), s, iterationTasks, iterationID, child, cascadeActor, cascadeWorkflowID)
+		result, cascadeErr := cascadeParents(c.Context(), s, iterationTasks, iterationID, child, cascadeActor)
 		printErr := printCascade(child, result)
 		if cascadeErr != nil {
 			return errors.Join(fmt.Errorf("automatic parent completion stopped for task %q: %w", child.ID, cascadeErr), printErr)
@@ -923,7 +905,6 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		return core.NotApplied(printErr)
 	}}
 	cascade.Flags().StringVar(&cascadeActor, "actor", "", "actor responsible for automatic parent completion")
-	cascade.Flags().StringVar(&cascadeWorkflowID, "parent-ones-workflow", "", "explicit ONES workflow ID for completing parent tasks")
 	guardWrite(cascade, false)
 	task.AddCommand(cascade)
 	lease := &cobra.Command{Use: "lease", Short: "Manage task leases"}
@@ -997,11 +978,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 		if err := s.EnsureTaskMutable(c.Context(), a[0]); err != nil {
 			return core.NotApplied(err)
 		}
-		if status, ok := s.Tasks.(core.RequirementStatusProvider); ok {
-			if _, err := status.CheckClaimRequirement(c.Context(), a[0]); err != nil {
-				return core.NotApplied(err)
-			}
-		}
+
 		var b [32]byte
 		if _, err := rand.Read(b[:]); err != nil {
 			return core.NotApplied(err)
@@ -1014,12 +991,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			}
 			return err
 		}
-		if status, ok := s.Tasks.(core.RequirementStatusProvider); ok {
-			if err := status.AfterClaimRequirement(c.Context(), a[0]); err != nil {
-				writeErr := output.Write(out, jsonMode, map[string]any{"credential": secret, "fence": r.Generation, "expires_at": r.ExpiresAt})
-				return errors.Join(fmt.Errorf("lease acquired but requirement status update failed; retain credential and reconcile: %w", err), writeErr)
-			}
-		}
+
 		return core.NotApplied(output.Write(out, jsonMode, map[string]any{"credential": secret, "fence": r.Generation, "expires_at": r.ExpiresAt}))
 	}}
 	claim.Flags().StringVar(&claimOwner, "owner", "", "lease owner")

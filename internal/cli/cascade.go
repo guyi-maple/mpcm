@@ -22,7 +22,7 @@ type cascadeResult struct {
 }
 
 // cascadeParents 必须在迭代协调锁内调用；每一级都在领取后重新读取完整同级任务。
-func cascadeParents(ctx context.Context, svc core.Service, store core.IterationTaskStore, iteration string, child core.Task, actor, parentWorkflow string) (cascadeResult, error) {
+func cascadeParents(ctx context.Context, svc core.Service, store core.IterationTaskStore, iteration string, child core.Task, actor string) (cascadeResult, error) {
 	result := cascadeResult{}
 	if svc.Tasks == nil || svc.Coordination == nil || store == nil || iteration == "" || svc.TaskNamespace == "" {
 		return result, core.NotApplied(core.ErrNotConfigured)
@@ -44,9 +44,8 @@ func cascadeParents(ctx context.Context, svc core.Service, store core.IterationT
 	if child.ParentID == "" {
 		return result, nil
 	}
-	provider, ok := svc.Tasks.(core.TaskChildrenProvider)
-	if !ok {
-		return result, core.NotApplied(errors.New("task provider cannot enumerate complete direct children; automatic parent completion is unavailable"))
+	if svc.TaskData == nil {
+		return result, core.NotApplied(core.ErrNotConfigured)
 	}
 	visited := map[string]bool{child.ID: true}
 	for child.ParentID != "" {
@@ -55,23 +54,19 @@ func cascadeParents(ctx context.Context, svc core.Service, store core.IterationT
 			return result, core.NotApplied(fmt.Errorf("task hierarchy cycle at %q", parentID))
 		}
 		visited[parentID] = true
-		// 只有确认是外部需求才能停止；未同步的任务不能静默遗漏。
 		if !members[parentID] {
-			if external, ok := svc.Tasks.(core.ExternalParentProvider); ok {
-				isExternal, err := external.IsExternalParent(ctx, parentID)
-				if err != nil {
-					return result, core.NotApplied(err)
-				}
-				if isExternal {
-					return result, nil
-				}
-			}
-			return result, core.NotApplied(fmt.Errorf("parent task %q is not associated with iteration %q; synchronize or associate it before retrying", parentID, iteration))
+			return result, core.NotApplied(fmt.Errorf("parent task %q is not associated with iteration %q; synchronize before retrying", parentID, iteration))
 		}
 		checkChildren := func() (bool, error) {
-			children, e := provider.ListDirectChildren(ctx, parentID)
+			all, e := svc.TaskData.ListTaskData(ctx, iteration, svc.TaskNamespace)
 			if e != nil {
 				return false, e
+			}
+			children := []core.Task{}
+			for _, t := range all {
+				if t.ParentID == parentID {
+					children = append(children, t)
+				}
 			}
 			found := false
 			seen := map[string]bool{}
@@ -103,6 +98,9 @@ func cascadeParents(ctx context.Context, svc core.Service, store core.IterationT
 		if e != nil {
 			return result, core.NotApplied(e)
 		}
+		if parent.Type != core.TaskRequirement || parent.ParentID != "" {
+			return result, core.NotApplied(fmt.Errorf("parent %q is not a top-level requirement", parentID))
+		}
 		if parent.Status == core.StatusDone {
 			child = parent
 			continue
@@ -110,11 +108,7 @@ func cascadeParents(ctx context.Context, svc core.Service, store core.IterationT
 		if !core.ValidTaskStatus(parent.Status) {
 			return result, core.NotApplied(fmt.Errorf("parent %q has invalid status %q", parentID, parent.Status))
 		}
-		if status, ok := svc.Tasks.(core.RequirementStatusProvider); ok {
-			if _, e = status.CheckClaimRequirement(ctx, parentID); e != nil {
-				return result, core.NotApplied(e)
-			}
-		}
+
 		var random [32]byte
 		if _, e = rand.Read(random[:]); e != nil {
 			return result, core.NotApplied(e)
@@ -161,11 +155,7 @@ func cascadeParents(ctx context.Context, svc core.Service, store core.IterationT
 			}
 			return result, nil
 		}
-		if status, ok := svc.Tasks.(core.RequirementStatusProvider); ok {
-			if e = status.AfterClaimRequirement(ctx, parentID); e != nil {
-				return fail(fmt.Errorf("parent claim succeeded but requirement update failed: %w", e), true)
-			}
-		}
+
 		parent, e = svc.Get(ctx, parentID)
 		if e != nil {
 			return fail(e, false)
@@ -180,11 +170,7 @@ func cascadeParents(ctx context.Context, svc core.Service, store core.IterationT
 			if _, e = svc.Coordination.Renew(ctx, parentID, owner, secret, rec.Generation, core.IterationLockTTL); e != nil {
 				return fail(fmt.Errorf("renew parent lease: %w", e), true)
 			}
-			workflow := ""
-			if next == core.StatusDone {
-				workflow = parentWorkflow
-			}
-			parent, e = svc.Transition(ctx, core.Transition{TaskID: parentID, ExpectedVersion: parent.Version, Actor: actor, From: parent.Status, To: next, WorkflowID: workflow}, secret, rec.Generation)
+			parent, e = svc.Transition(ctx, core.Transition{TaskID: parentID, ExpectedVersion: parent.Version, Actor: actor, From: parent.Status, To: next}, secret, rec.Generation)
 			if e != nil {
 				return fail(fmt.Errorf("automatic transition of parent %q failed: %w", parentID, e), !errors.Is(e, core.ErrOperationNotApplied))
 			}

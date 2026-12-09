@@ -37,14 +37,9 @@ jobs:
               rm -r "dist/${dir}"
             done
           done
-      - name: Download Windows installers
-        uses: actions/download-artifact@v4
-        with:
-          name: windows-installers
-          path: dist
       - name: Generate checksums
         shell: bash
-        run: (cd dist && sha256sum *.tar.gz *.exe > SHA256SUMS)
+        run: (cd dist && sha256sum *.tar.gz > SHA256SUMS)
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -4,7 +4,7 @@
 
 MPCM 将设计、迭代、任务和协作租约放进同一工作流程，支持从设计拆分任务，也支持从已有 ONES 需求开始。
 
-[快速开始](doc/getting-started/quickstart.md) · [完整文档](doc/README.md) · [系统架构](doc/architecture.md) · [ONES 接入](doc/guides/ones-setup.md)
+[快速开始](doc/getting-started/quickstart.md) · [完整文档](doc/README.md) · [系统架构](doc/architecture.md) · [ONES 接入](doc/guides/ones-setup.md) · [Jira Cloud 接入](doc/providers/jira.md)
 
 ## Skill → CLI → Provider
 
@@ -16,9 +16,11 @@ MPCM 将设计、迭代、任务和协作租约放进同一工作流程，支持
 
 | 类型 | 当前实现 | 未配置时 |
 | --- | --- | --- |
-| 任务 `task` | [YAML](doc/providers/yaml.md)、[ONES](doc/providers/ones.md) | 默认使用 YAML，任务文件位于 Provider 配置文件旁，通常是 `.mpcm/tasks.yaml` |
+| 任务 `task` | [YAML](doc/providers/yaml.md)、[ONES](doc/providers/ones.md)、[Jira Cloud](doc/providers/jira.md) | 默认使用 YAML，任务文件位于 Provider 配置文件旁，通常是 `.mpcm/tasks.yaml` |
 | 协调 `coordination` | [Git](doc/providers/git-and-file.md#git-coordination) | 自动发现当前 Git 仓库。仓库发现失败时，需要协调的操作须先连接有效仓库 |
 | 存储 `storage` | [File](doc/providers/git-and-file.md#file-storage) | 使用 Provider 配置文件所在目录，通常是当前目录下的 `.mpcm/` |
+
+任务模型为“需求 → 子任务”两层；CLI 从本地快照读取任务，状态变更先写入 Task Provider，成功后更新本地。远端变更需要通过 `task sync` 刷新。详见[任务与层级](doc/guides/tasks-and-hierarchy.md)。
 
 在 Git 仓库中可直接使用本地模式。要更换 YAML 文件，可运行 `mpcm provider task connect yaml --path /path/to/tasks.yaml`。[配置与数据位置](doc/reference/configuration.md)
 
@@ -27,9 +29,10 @@ MPCM 将设计、迭代、任务和协作租约放进同一工作流程，支持
 | Provider | 特有能力 |
 | --- | --- |
 | [YAML](doc/providers/yaml.md) | 把任务和父子关系保存在本地 YAML 文件中，归档后保留任务历史 |
-| [ONES](doc/providers/ones.md) | 绑定远端迭代并同步子任务，基于已有需求或自动创建的承载需求组织任务，按项目工作流推进需求状态 |
+| [ONES](doc/providers/ones.md) | 将 ONES 需求和子任务同步到本地迭代，通过配置的工作流流转状态 |
+| [Jira Cloud](doc/providers/jira.md) | 绑定 Scrum sprint，同步 Story、Task 和子任务，并配置状态流转 |
 | [Git](doc/providers/git-and-file.md#git-coordination) | 通过专用 Git refs 协调租约和写入，多执行者可访问同一实际仓库共享协调状态 |
-| [File](doc/providers/git-and-file.md#file-storage) | 按迭代保存设计、任务引用和归档快照，持久化归档阶段以支持重试 |
+| [File](doc/providers/git-and-file.md#file-storage) | 保存迭代任务快照、设计、任务引用和归档快照，持久化归档阶段以支持重试 |
 
 ## 后续方向
 
@@ -48,7 +51,7 @@ curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/refs/heads/main/ins
 mpcm version
 ```
 
-**Windows**：从 [GitHub Releases](https://github.com/guyi-maple/mpcm/releases) 下载对应架构的安装程序。也可以使用 Go 从源码构建：
+也可以使用 Go 从源码构建：
 
 ```sh
 go build -o mpcm ./cmd/mpcm
@@ -60,7 +63,7 @@ macOS / Linux 可直接下载并执行卸载脚本：
 curl -fsSL https://raw.githubusercontent.com/guyi-maple/mpcm/refs/heads/main/uninstall.sh | sh
 ```
 
-Windows 使用系统应用卸载入口。卸载不会清理项目数据。安装要求和其他方式见[安装文档](doc/getting-started/installation.md)。
+卸载不会清理项目数据。安装要求和其他方式见[安装文档](doc/getting-started/installation.md)。
 
 ## 文档与贡献
 

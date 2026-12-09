@@ -184,7 +184,7 @@ func TestProviderConnectPromptsAndKeepsPreviousOnFailure(t *testing.T) {
 	if code == 0 {
 		t.Fatal("directory accepted")
 	}
-	code, out, errout = run("", "task", "list")
+	code, out, errout = run("", "--iteration", "iter", "task", "list")
 	if code != 0 || !strings.Contains(out, "kept") {
 		t.Fatalf("config changed: %d %q %q", code, out, errout)
 	}
@@ -332,9 +332,7 @@ func TestCreateRequiresIterationAndAssociatesTask(t *testing.T) {
 	}
 	run(0, "provider", "task", "connect", "yaml", "--path", filepath.Join(dir, "tasks.yaml"))
 	run(1, "task", "create", "--title", "unassigned")
-	if got := run(0, "task", "list"); got != "" {
-		t.Fatalf("unexpected task: %s", got)
-	}
+	run(1, "task", "list")
 	run(0, "iteration", "create", "one", "--name", "One")
 	run(0, "iteration", "create", "two", "--name", "Two")
 	run(0, "--iteration", "one", "task", "create", "--title", "associated")

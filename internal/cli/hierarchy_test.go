@@ -38,13 +38,11 @@ func TestTaskHierarchyWorkflow(t *testing.T) {
 	run(0, "task", "create", "--title", "root")
 	run(0, "task", "create", "--title", "child-a", "--parent", "1")
 	run(0, "task", "create", "--title", "child-b", "--parent", "1")
-	run(0, "task", "create", "--title", "grandchild", "--parent", "2")
-	run(0, "task", "create", "--title", "great-grandchild", "--parent", "4")
-	if got := run(0, "task", "get", "5"); !strings.Contains(got, "parent: 4") {
+	if got := run(1, "task", "create", "--title", "grandchild", "--parent", "2"); !strings.Contains(got, "parent must be a requirement") {
 		t.Fatal(got)
 	}
 	got := run(0, "task", "tree", "1")
-	for _, line := range []string{"1\ttodo\t\"root\"", "  2\ttodo\t\"child-a\"", "    4\ttodo\t\"grandchild\"", "      5\ttodo\t\"great-grandchild\"", "  3\ttodo\t\"child-b\""} {
+	for _, line := range []string{"1\ttodo\t\"root\"", "  2\ttodo\t\"child-a\"", "  3\ttodo\t\"child-b\""} {
 		if !strings.Contains(got, line) {
 			t.Fatalf("missing %q in %s", line, got)
 		}
@@ -59,8 +57,8 @@ func TestTaskHierarchyWorkflow(t *testing.T) {
 	run(1, "task", "create", "--title", "cross", "--parent", "1")
 	run(1, "iteration", "add-task", "two", "2")
 	reopened := yamltask.Provider{Path: filepath.Join(dir, "tasks.yaml")}
-	gotTask, err := reopened.Get(context.Background(), "5")
-	if err != nil || gotTask.ParentID != "4" {
+	gotTask, err := reopened.Get(context.Background(), "2")
+	if err != nil || gotTask.ParentID != "1" {
 		t.Fatalf("%+v %v", gotTask, err)
 	}
 	if _, err = os.Stat(filepath.Join(dir, "tasks.yaml")); err != nil {

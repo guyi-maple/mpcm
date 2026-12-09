@@ -170,7 +170,7 @@ func TestUnifiedStatusMappingAndWorkflow(t *testing.T) {
 			if executed == tc.wantErr {
 				t.Fatalf("unexpected execute: %v", f.calls)
 			}
-			if !tc.wantErr && (got.Status != "doing" || got.ProviderStatus != "work") {
+			if !tc.wantErr && (got.Status != "doing") {
 				t.Fatalf("unexpected task: %+v", got)
 			}
 		})
@@ -183,7 +183,7 @@ func TestStatusCategoryAndOverride(t *testing.T) {
 		fail               bool
 	}{{"a", "to_do", "todo", false}, {"b", "in_progress", "doing", false}, {"c", "done", "done", false}, {"special", "to_do", "done", false}, {"unknown", "other", "", true}} {
 		got, err := p.mapStatus(tc.id, tc.category)
-		if got != tc.want || (err != nil) != tc.fail {
+		if string(got) != tc.want || (err != nil) != tc.fail {
 			t.Errorf("%+v: %q %v", tc, got, err)
 		}
 	}
@@ -234,8 +234,8 @@ func TestExplicitWorkflowSelection(t *testing.T) {
 		ok bool
 	}{{"w", true}, {"invalid", false}, {"", false}} {
 		f := &mappedWorkflowClient{statusID: "initial", category: "to_do", workflow: []map[string]string{{"id": "w", "start": "initial", "end": "work"}, {"id": "o", "start": "initial", "end": "other"}}}
-		p := Provider{Client: f, StatusMap: map[string]string{"work": "doing", "other": "doing"}}
-		_, err := p.UpdateStatus(context.Background(), core.Transition{TaskID: "id", ExpectedVersion: "1", From: "todo", To: "doing", WorkflowID: tc.id})
+		p := Provider{Client: f, StatusMap: map[string]string{"work": "doing", "other": "doing"}, Workflow: WorkflowConfig{Transitions: map[string]string{"doing": tc.id}}}
+		_, err := p.UpdateStatus(context.Background(), core.Transition{TaskID: "id", ExpectedVersion: "1", From: "todo", To: "doing"})
 		if (err == nil) != tc.ok {
 			t.Fatalf("workflow %q: %v", tc.id, err)
 		}

@@ -12,7 +12,7 @@ mpcm task tree
 mpcm task context TASK_ID
 ```
 
-`--description` 与 `--description-file` 互斥，文件值为 `-` 时从标准输入读取。`--parent` 必须是同一迭代已有的本地任务。ONES 顶层任务没有显式 `--parent` 时由 Provider 自动创建或复用承载需求。
+`--description` 与 `--description-file` 互斥，文件值为 `-` 时从标准输入读取。不带 `--parent` 创建需求；`--parent` 必须是同一迭代中已有的需求，创建的是直接子任务。子任务不能再有子任务。任务保存在本地快照；查看任务前需选择迭代或使用 `--iteration ID`，远端变更不会自动出现在列表中。
 
 ## 领取与流转
 
@@ -31,12 +31,13 @@ mpcm task lease release TASK_ID --owner developer --credential CREDENTIAL --fenc
 
 ## 自动完成上级
 
-任务达到 `done` 后，CLI 查询后端中的全部直接子任务；若全部完成，单独领取上级并再次检查，然后推进上级。上级为 `todo` 时依次执行 `todo → doing → done`；上级已经 `doing` 时执行到 `done`。上推逐级进行，在外部需求边界停止。普通上级必须关联到当前本地迭代；不完整的子任务查询不会触发完成。
+子任务达到 `done` 后，CLI 检查当前迭代本地快照中属于同一需求的直接子任务。若全部完成，CLI 单独领取需求、再次检查，然后推进需求：`todo` 先到 `doing` 再到 `done`，已在 `doing` 时直接尝试 `done`。
 
+此判断以本地快照为准，不会查询远端是否有未同步的子任务。使用远端 Provider 时，应先 `task sync` 并确认账号可见范围和本地任务集完整；远端随后发生的更改也不会自动进入本地。
 上级租约冲突、版本变化或 Provider 无法执行目标流转时，原子任务可能已经完成。核对实际状态及锁后，可以从已完成的子任务重试：
 
 ```sh
 mpcm task cascade CHILD_ID --actor developer
 ```
 
-若返回 `recovery` 凭证，安全保管它并按[恢复流程](archive-and-recovery.md)处理。ONES 有多个候选完成工作流时，可使用 `--parent-ones-workflow ID` 指定上级流转；它应适用于本次上推的各级上级任务。没有明确选择时不会猜测。
+若返回 `recovery` 凭证，安全保管它并按[恢复流程](archive-and-recovery.md)处理。多个候选流转通过对应 Provider 的专属配置处理；见 [ONES 工作流](ones-workflows.md)和 [Jira Cloud](../providers/jira.md)。

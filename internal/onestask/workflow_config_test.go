@@ -49,7 +49,7 @@ func TestSelfCheckReportsMissingAndUnverifiable(t *testing.T) {
 func TestConfiguredRouteAndNames(t *testing.T) {
 	f := &carrierFlowClient{status: "plan"}
 	p := Provider{Client: f, ProjectID: "project", Workflow: WorkflowConfig{Names: map[string]string{"planning": "待规划", "design": "方案设计中", "approved": "方案评审通过"}, Routes: []WorkflowRoute{{From: "待规划", To: "方案评审通过", Via: []string{"方案设计中"}}}}}
-	if err := p.ApproveCarrierRequirement(context.Background(), "req"); err != nil || f.status != "approved" || len(f.executed) != 2 {
+	if err := p.transitionRequirement(context.Background(), "req", p.workflowName("approved")); err != nil || f.status != "approved" || len(f.executed) != 2 {
 		t.Fatalf("%+v %v", f, err)
 	}
 }
@@ -71,7 +71,7 @@ func TestSelfCheckRequirementChecksOnlyCurrentEdge(t *testing.T) {
 func TestWorkflowRouteResumesAtIntermediate(t *testing.T) {
 	f := &carrierFlowClient{status: "design"}
 	p := Provider{Client: f, ProjectID: "project", Workflow: WorkflowConfig{Routes: []WorkflowRoute{{From: "待规划", To: "方案评审通过", Via: []string{"方案设计中"}}}}}
-	if err := p.ApproveCarrierRequirement(context.Background(), "req"); err != nil || f.status != "approved" || len(f.executed) != 1 {
+	if err := p.transitionRequirement(context.Background(), "req", p.workflowName("approved")); err != nil || f.status != "approved" || len(f.executed) != 1 {
 		t.Fatalf("%+v %v", f, err)
 	}
 }
@@ -90,7 +90,22 @@ func (f *renamedCarrierClient) Call(ctx context.Context, name string, args any, 
 func TestRenamedStatusesAreUsedByCarrierTransition(t *testing.T) {
 	f := &renamedCarrierClient{inner: carrierFlowClient{status: "plan"}}
 	p := Provider{Client: f, ProjectID: "project", Workflow: WorkflowConfig{Names: map[string]string{"planning": "计划", "design": "设计准备", "approved": "评审完成", "development": "实施"}}}
-	if err := p.ApproveCarrierRequirement(context.Background(), "req"); err != nil || f.inner.status != "approved" || len(f.inner.executed) != 2 {
+	if err := p.transitionRequirement(context.Background(), "req", p.workflowName("approved")); err != nil || f.inner.status != "approved" || len(f.inner.executed) != 2 {
 		t.Fatalf("%+v %v", f.inner, err)
+	}
+}
+
+func TestConfigureSubtaskTransition(t *testing.T) {
+	settings := map[string]string{}
+	var out bytes.Buffer
+	if err := workflowCommand(context.Background(), []string{"set-transition", "--state", "doing", "--id", "w-21"}, settings, &out); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := ParseWorkflowConfig(settings["workflow_config"])
+	if err != nil || cfg.Transitions["doing"] != "w-21" {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	if err = workflowCommand(context.Background(), []string{"set-transition", "--state", "invalid", "--id", "x"}, settings, &out); err == nil {
+		t.Fatal("invalid state accepted")
 	}
 }

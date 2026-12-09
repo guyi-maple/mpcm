@@ -92,6 +92,13 @@ type IterationTaskStore interface {
 	ListIterationTasks(context.Context, string, string) ([]string, error)
 }
 
+// IterationTaskDataStore 存储迭代中的完整任务快照。
+type IterationTaskDataStore interface {
+	PutTaskData(context.Context, string, string, Task) error
+	GetTaskData(context.Context, string, string, string) (Task, error)
+	ListTaskData(context.Context, string, string) ([]Task, error)
+}
+
 // IterationArchiveStore persists an immutable iteration archive snapshot.
 type IterationArchiveStore interface {
 	SaveIterationArchive(context.Context, IterationArchive) error
@@ -269,25 +276,3 @@ type IterationBindingStore interface {
 type IterationTaskSyncProvider interface {
 	ListInIteration(context.Context, ProviderIteration) ([]Task, error)
 }
-
-// IterationCarrierProvider 创建自动承载任务的后端需求。
-type IterationCarrierProvider interface {
-	CreateCarrierRequirement(context.Context, ProviderIteration, string) (string, error)
-}
-
-// RequirementStatusProvider 提供需求状态规则，普通任务后端无需实现。
-type RequirementStatusProvider interface {
-	ApproveCarrierRequirement(context.Context, string) error
-	CheckCarrierRequirement(context.Context, string) error
-	CheckClaimRequirement(context.Context, string) (string, error)
-	AfterClaimRequirement(context.Context, string) error
-}
-
-// IterationCarrierStore 按迭代和后端命名空间持久化承载需求。
-type IterationCarrierStore interface {
-	GetIterationCarrier(context.Context, string, string) (string, bool, error)
-	PutIterationCarrier(context.Context, string, string, string) error
-}
-
-// TaskProviderValidator 在任何创建操作之前校验后端任务类型配置。
-type TaskProviderValidator interface{ ValidateTaskType(context.Context) error }

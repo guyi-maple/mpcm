@@ -23,6 +23,8 @@ func (d *designStub) PutReferences(_ context.Context, _, _ string, refs []string
 
 type taskStub struct{ t Task }
 
+func (*taskStub) Hierarchy() TaskHierarchy { return TaskHierarchy{Known: true} }
+
 func (*taskStub) SelfCheck(context.Context) (TaskProviderCheck, error) {
 	return TaskProviderCheck{}, nil
 }
@@ -38,10 +40,23 @@ func (s *taskStub) SetDesignRefs(_ context.Context, _ string, _ string, r []stri
 func (s *taskStub) UpdateStatus(_ context.Context, t Transition) (Task, error) {
 	return Task{ID: t.TaskID, Status: t.To}, nil
 }
+
+type taskDataStub struct{ task *taskStub }
+
+func (s taskDataStub) PutTaskData(_ context.Context, _, _ string, t Task) error {
+	s.task.t = t
+	return nil
+}
+func (s taskDataStub) GetTaskData(_ context.Context, _, _, _ string) (Task, error) {
+	return s.task.t, nil
+}
+func (s taskDataStub) ListTaskData(_ context.Context, _, _ string) ([]Task, error) {
+	return []Task{s.task.t}, nil
+}
 func TestContextAndReferences(t *testing.T) {
 	c := context.Background()
 	ts := &taskStub{t: Task{ID: "1", DesignRefs: []string{"api"}}}
-	s := Service{Tasks: ts, Storage: &designStub{d: Design{Overview: "overview", Sections: map[string]string{"api": "details"}}, task: ts}, TaskNamespace: "test"}
+	s := Service{Tasks: ts, Storage: &designStub{d: Design{Overview: "overview", Sections: map[string]string{"api": "details"}}, task: ts}, TaskNamespace: "test", IterationID: "i", TaskData: taskDataStub{task: ts}}
 	v, e := s.Context(c, "1")
 	if e != nil || v.Overview != "overview" || v.Details["api"] != "details" {
 		t.Fatalf("context: %#v %v", v, e)

@@ -116,7 +116,7 @@ func (f *carrierFlowClient) Call(_ context.Context, name string, args any, out a
 func TestCarrierApprovalUsesVerifiedIntermediateWorkflow(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		f := &carrierFlowClient{status: "plan", failSecond: fail}
-		err := (Provider{Client: f, ProjectID: "project"}).ApproveCarrierRequirement(context.Background(), "req")
+		err := (Provider{Client: f, ProjectID: "project"}).transitionRequirement(context.Background(), "req", "方案评审通过")
 		if fail {
 			if err == nil || f.status != "design" || len(f.executed) != 1 {
 				t.Fatalf("partial: %+v %v", f, err)

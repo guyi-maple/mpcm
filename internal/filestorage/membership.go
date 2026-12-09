@@ -17,9 +17,10 @@ import (
 )
 
 type membership struct {
-	Namespace   string `yaml:"namespace"`
-	TaskID      string `yaml:"task_id"`
-	IterationID string `yaml:"iteration_id"`
+	Namespace   string     `yaml:"namespace"`
+	TaskID      string     `yaml:"task_id"`
+	IterationID string     `yaml:"iteration_id"`
+	Task        *core.Task `yaml:"task,omitempty"`
 }
 
 func (p Provider) memberships(ctx context.Context, entry *membership) ([]membership, error) {
@@ -61,10 +62,12 @@ func (p Provider) memberships(ctx context.Context, entry *membership) ([]members
 		fmt.Fprintf(h, "%d:%s%d:%s", len(entry.Namespace), entry.Namespace, len(entry.TaskID), entry.TaskID)
 		key := hex.EncodeToString(h.Sum(nil))
 		if old, ok := doc.Tasks[key]; ok {
-			if old != *entry {
+			if old.Namespace != entry.Namespace || old.TaskID != entry.TaskID || old.IterationID != entry.IterationID {
 				return nil, errors.New("task already belongs to another iteration")
 			}
-			return nil, nil
+			if entry.Task == nil {
+				return nil, nil
+			}
 		}
 		doc.Tasks[key] = *entry
 		b, err = yaml.Marshal(doc)

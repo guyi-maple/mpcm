@@ -12,13 +12,14 @@
 
 ## 任务和层级
 
-任务有 ID、标题、描述、版本、统一状态和可选上级。创建时 `--parent` 指定同一迭代的已有任务；当前不支持修改上级。上级与子级有各自的状态和租约。一个任务完成后，CLI 会检查其上级的直接子任务；若都完成，尝试逐级领取并完成上级。
+任务类型只有 `requirement`（需求）和 `subtask`（子任务）。不带 `--parent` 创建需求；带 `--parent REQUIREMENT_ID` 创建其直接子任务，父需求必须属于当前迭代。子任务不能再有子任务，也不能修改上级。需求和子任务各有状态、版本及租约。
 
-CLI 统一状态为 `todo`、`doing`、`done`；完成任务不可继续修改。YAML 允许 `todo → doing → done`。ONES 使用状态类别和可配置 ID 映射；实际允许的流转由 ONES 决定。详见[任务与层级](../guides/tasks-and-hierarchy.md)。
+CLI 统一状态为 `todo`、`doing`、`done`；完成任务不可继续修改。Provider 负责转换后端类型和状态。子任务完成后，CLI 检查本地快照中同一需求的直接子任务；全部完成时尝试领取并完成需求。`task hierarchy-limit` 显示所选 Provider 的层级能力。详见[任务与层级](../guides/tasks-and-hierarchy.md)。
 
+任务创建或同步后保存在本地；`task list`、`task get` 读取本地快照，不会自动发现远端变化。远端变更需执行 `task sync` 刷新；按本地数据判断完成前，要确认同步和可见范围完整。
 ## Provider
 
-- **Task Provider**：任务读写、状态、自检；内置 YAML 和 ONES，默认使用 YAML。
+- **Task Provider**：任务读写、状态、自检；内置 YAML、ONES 和 Jira Cloud，默认使用 YAML。
 - **Coordination Provider**：任务租约、写入预留和恢复；内置 Git。
 - **Storage Provider**：设计、引用、迭代、绑定和归档；内置文件实现。
 

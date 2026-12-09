@@ -26,4 +26,4 @@ Go 版本以 `go.mod` 为准。提交前检查 `git diff` 和 `git status`，不
 | `internal/providerconfig` | Provider 连接和配置 |
 | `skills/mpcm` | Agent 使用指导 |
 
-CI 覆盖 Linux、macOS、Windows 的测试、`go vet` 和构建；发布流程另外构建发布包和 Windows 安装程序。新 Provider 从[Provider 契约](provider-contracts.md)开始，讨论数据完整性、并发、结果未知及恢复，再添加有意义的测试。真实 ONES 写入验证应使用明确的测试范围，并记录实际结果；不要把模拟测试描述成远端验证。
+CI 覆盖 Linux、macOS、Windows 的测试、`go vet` 和构建；发布流程另外构建 Linux 与 macOS 的 amd64、arm64 发布包。新 Provider 从[Provider 契约](provider-contracts.md)开始，讨论数据完整性、并发、结果未知及恢复，再添加有意义的测试。真实 ONES 写入验证应使用明确的测试范围，并记录实际结果；不要把模拟测试描述成远端验证。

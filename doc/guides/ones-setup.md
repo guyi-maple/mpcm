@@ -1,6 +1,6 @@
 # 接入 ONES
 
-ONES Task Provider 通过 ONES MCP 访问项目，并以“子任务”工作项类型管理 CLI 任务。需求作为子任务的外部上级，不作为普通 CLI 任务管理。
+ONES Task Provider 通过 ONES MCP 访问项目，将 ONES 的需求和子任务分别映射为 CLI 的 `requirement` 和 `subtask`。连接时指定项目的子任务类型，Provider 按名称识别需求类型。
 
 ## 连接
 
@@ -26,7 +26,7 @@ mpcm provider task check
 
 ## 状态映射
 
-CLI 任务使用 `todo / doing / done`；ONES 读取时优先使用显式 `--status-map ID=todo|doing|done`，否则尝试按 ONES `to_do / in_progress / done` 类别映射。执行任务流转时，所有当前可执行工作流的目标状态都必须显式配置映射；映射到目标统一状态的候选必须唯一，否则命令报错。多个候选时可明确传入 `--ones-workflow ID`，上级自动完成可传 `--parent-ones-workflow ID`。
+CLI 任务使用 `todo / doing / done`；ONES 读取时优先使用显式 `--status-map ID=todo|doing|done`，否则尝试按 ONES `to_do / in_progress / done` 类别映射。执行任务流转时，所有当前可执行工作流的目标状态都必须显式配置映射；映射到目标统一状态的候选必须唯一，否则命令报错。多个候选时，通过 `provider task ones workflow transitions --task ID` 查看可执行流转，再用 `workflow set-transition --state doing|done --id ID` 配置。
 
 ```sh
 mpcm provider task connect ones --project PROJECT_ID --issue-type TYPE_ID \

@@ -10,8 +10,9 @@ import (
 
 // WorkflowConfig 使用稳定语义键映射项目状态名称；路径按实际状态名称匹配。
 type WorkflowConfig struct {
-	Names  map[string]string `json:"names,omitempty"`
-	Routes []WorkflowRoute   `json:"routes,omitempty"`
+	Names       map[string]string `json:"names,omitempty"`
+	Transitions map[string]string `json:"transitions,omitempty"`
+	Routes      []WorkflowRoute   `json:"routes,omitempty"`
 }
 type WorkflowRoute struct {
 	From string   `json:"from"`
@@ -33,6 +34,11 @@ func ParseWorkflowConfig(raw string) (WorkflowConfig, error) {
 	if raw != "" {
 		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 			return cfg, fmt.Errorf("invalid ONES workflow configuration: %w", err)
+		}
+	}
+	for state, id := range cfg.Transitions {
+		if (state != "doing" && state != "done") || strings.TrimSpace(id) == "" || strings.TrimSpace(id) != id {
+			return cfg, fmt.Errorf("invalid ONES transition mapping %q", state)
 		}
 	}
 	seenNames := map[string]bool{}

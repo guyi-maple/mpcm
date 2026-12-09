@@ -21,6 +21,8 @@ type Provider struct{ Path string }
 
 var _ core.TaskProvider = Provider{}
 
+func (Provider) Hierarchy() core.TaskHierarchy { return core.TaskHierarchy{Known: true, MaxDepth: 2} }
+
 func (p Provider) ListDirectChildren(ctx context.Context, parent string) ([]core.Task, error) {
 	tasks, err := p.List(ctx)
 	if err != nil {
@@ -41,13 +43,14 @@ func (p Provider) SelfCheck(ctx context.Context) (core.TaskProviderCheck, error)
 }
 
 type task struct {
-	ID                string `yaml:"id"`
-	Title             string `yaml:"title"`
-	ParentID          string `yaml:"parent_id,omitempty"`
-	Description       string `yaml:"description"`
-	Status            string `yaml:"status"`
-	Version           string `yaml:"version"`
-	ArchivedIteration string `yaml:"archived_iteration,omitempty"`
+	Type              core.TaskType   `yaml:"type"`
+	ID                string          `yaml:"id"`
+	Title             string          `yaml:"title"`
+	ParentID          string          `yaml:"parent_id,omitempty"`
+	Description       string          `yaml:"description"`
+	Status            core.TaskStatus `yaml:"status"`
+	Version           string          `yaml:"version"`
+	ArchivedIteration string          `yaml:"archived_iteration,omitempty"`
 }
 type document struct {
 	Next  uint64 `yaml:"next_id"`
@@ -55,7 +58,7 @@ type document struct {
 }
 
 func asCore(t task) core.Task {
-	return core.Task{ID: t.ID, ParentID: t.ParentID, Title: t.Title, Description: t.Description, Status: t.Status, Version: t.Version}
+	return core.Task{Type: t.Type, ID: t.ID, ParentID: t.ParentID, Title: t.Title, Description: t.Description, Status: t.Status, Version: t.Version}
 }
 func (p Provider) access(ctx context.Context, write bool, fn func(*document) error) error {
 	if p.Path == "" {
@@ -174,6 +177,9 @@ func (p Provider) Create(ctx context.Context, v core.Task) (out core.Task, err e
 			if err != nil {
 				return core.NotApplied(err)
 			}
+			if parent.Type != core.TaskRequirement {
+				return core.NotApplied(errors.New("parent must be a requirement"))
+			}
 			if parent.ArchivedIteration != "" {
 				return core.NotApplied(errors.New("parent task is archived"))
 			}
@@ -185,7 +191,7 @@ func (p Provider) Create(ctx context.Context, v core.Task) (out core.Task, err e
 			}
 			id := strconv.FormatUint(d.Next, 10)
 			if _, e := lookup(d, id); e != nil {
-				t := task{ID: id, ParentID: v.ParentID, Title: v.Title, Description: v.Description, Status: "todo", Version: "1"}
+				t := task{Type: v.Type, ID: id, ParentID: v.ParentID, Title: v.Title, Description: v.Description, Status: "todo", Version: "1"}
 				d.Tasks = append(d.Tasks, t)
 				out = asCore(t)
 				return nil

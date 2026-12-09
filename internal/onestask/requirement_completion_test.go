@@ -105,109 +105,11 @@ func (f *completionClient) Call(_ context.Context, name string, args any, out an
 	return json.Unmarshal(b, out)
 }
 
-func TestCompletionUsesConfiguredDevelopmentDoneName(t *testing.T) {
-	f := &completionClient{siblings: []string{"task"}, states: map[string]string{"task": "done"}, parentType: "reqtype", parentStatus: "doing", customDone: true}
-	p := Provider{Client: f, ProjectID: "project", IssueTypeID: "subtype", Workflow: WorkflowConfig{Names: map[string]string{"development_done": "开发完毕"}}}
-	if err := p.completeRequirementIfReady(context.Background(), "req", "task"); err != nil || f.parentStatus != "custom" {
-		t.Fatalf("status=%q err=%v", f.parentStatus, err)
-	}
-}
-
-func TestCompletionRejectsInvisibleChildren(t *testing.T) {
-	count := 2
-	f := &completionClient{siblings: []string{"task"}, states: map[string]string{"task": "done"}, parentType: "reqtype", parentStatus: "doing", childCount: &count}
-	err := (Provider{Client: f, ProjectID: "project", IssueTypeID: "subtype"}).completeRequirementIfReady(context.Background(), "req", "task")
-	if err == nil || f.writes != 0 || !strings.Contains(err.Error(), "visibility") {
-		t.Fatalf("err=%v writes=%d", err, f.writes)
-	}
-}
-
-func TestTaskCompletionTriggersRequirementAndReportsPartialFailure(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		f := &completionClient{siblings: []string{"task"}, states: map[string]string{"task": "work"}, parentType: "reqtype", parentStatus: "doing", parentWriteErr: fail}
-		p := Provider{Client: f, ProjectID: "project", IssueTypeID: "subtype", StatusMap: map[string]string{"done": "done"}}
-		_, err := p.UpdateStatus(context.Background(), core.Transition{TaskID: "task", ExpectedVersion: "1", From: "doing", To: "done"})
-		if (err != nil) != fail || f.states["task"] != "done" || f.writes != 1 {
-			t.Fatalf("fail=%v err=%v client=%+v", fail, err, f)
-		}
-		if fail && (!strings.Contains(err.Error(), "task \"task\" completed") || !strings.Contains(err.Error(), "requirement reconcile")) {
-			t.Fatal(err)
-		}
-	}
-}
-func TestCompleteOnlyDirectRequirementWhenAllSiblingsDone(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		siblings   []string
-		states     map[string]string
-		typ        string
-		fail       bool
-		wantErr    bool
-		wantWrites int
-	}{
-		{"all done", []string{"task", "other"}, map[string]string{"task": "done", "other": "done"}, "reqtype", false, false, 1},
-		{"other incomplete", []string{"task", "other"}, map[string]string{"task": "done", "other": "todo"}, "reqtype", false, false, 0},
-		{"parent is subtask", nil, nil, "subtype", false, false, 0},
-		{"missing task", []string{"other"}, map[string]string{"other": "done"}, "reqtype", false, true, 0},
-		{"query failure", nil, nil, "reqtype", true, true, 0},
-		{"no siblings", nil, nil, "reqtype", false, true, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := &completionClient{siblings: tc.siblings, states: tc.states, parentType: tc.typ, parentStatus: "doing", failQuery: tc.fail}
-			p := Provider{Client: f, ProjectID: "project", IssueTypeID: "subtype"}
-			err := p.completeRequirementIfReady(context.Background(), "req", "task")
-			if (err != nil) != tc.wantErr || f.writes != tc.wantWrites {
-				t.Fatalf("err=%v writes=%d", err, f.writes)
-			}
-			if tc.typ == "subtype" && f.count != 0 {
-				t.Fatal("queried descendants of nested task")
-			}
-		})
-	}
-}
-func TestCompletionRecoveryIsIdempotent(t *testing.T) {
-	f := &completionClient{siblings: []string{"task"}, states: map[string]string{"task": "done"}, parentType: "reqtype", parentStatus: "finished"}
-	p := Provider{Client: f, ProjectID: "project", IssueTypeID: "subtype"}
-	if err := p.completeRequirementIfReady(context.Background(), "req", "task"); err != nil || f.writes != 0 {
-		t.Fatalf("%v writes=%d", err, f.writes)
-	}
-}
-
-type pagedSiblingClient struct {
-	responses []string
-	i         int
-}
-
-func (f *pagedSiblingClient) Call(_ context.Context, name string, _ any, out any) error {
-	if name == "get_onesql_grammar_help" {
-		return nil
-	}
-	if name != "query_issues_by_onesql" || f.i >= len(f.responses) {
-		return fmt.Errorf("unexpected call %s", name)
-	}
-	raw := f.responses[f.i]
-	f.i++
-	return json.Unmarshal([]byte(raw), out)
-}
-func TestDirectSubtasksPaginationRejectsIncompleteResults(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		pages  []string
-		want   int
-		failed bool
-	}{
-		{"two pages", []string{`{"data":[{"item":{"uuid":"a"}}],"page_info":{"total_count":2,"has_next_page":true,"end_cursor":"c"}}`, `{"data":[{"item":{"uuid":"b"}}],"page_info":{"total_count":2,"has_next_page":false}}`}, 2, false},
-		{"missing total", []string{`{"data":[],"page_info":{"has_next_page":false}}`}, 0, true},
-		{"truncated", []string{`{"data":[{"item":{"uuid":"a"}}],"page_info":{"total_count":2,"has_next_page":false}}`}, 0, true},
-		{"over cap", []string{`{"data":[],"page_info":{"total_count":1001,"has_next_page":false}}`}, 0, true},
-		{"duplicate", []string{`{"data":[{"item":{"uuid":"a"}},{"item":{"uuid":"a"}}],"page_info":{"total_count":2}}`}, 0, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := &pagedSiblingClient{responses: tc.pages}
-			ids, err := (Provider{Client: f, ProjectID: "project", IssueTypeID: "subtype"}).directSubtaskIDs(context.Background(), "req")
-			if (err != nil) != tc.failed || (!tc.failed && len(ids) != tc.want) {
-				t.Fatalf("ids=%v err=%v", ids, err)
-			}
-		})
+func TestSubtaskCompletionDoesNotUpdateParent(t *testing.T) {
+	f := &completionClient{siblings: []string{"task"}, states: map[string]string{"task": "work"}, parentType: "reqtype", parentStatus: "doing"}
+	p := Provider{Client: f, ProjectID: "project", IssueTypeID: "subtype", StatusMap: map[string]string{"done": "done"}}
+	task, err := p.UpdateStatus(context.Background(), core.Transition{TaskID: "task", ExpectedVersion: "1", From: core.StatusDoing, To: core.StatusDone})
+	if err != nil || task.Status != core.StatusDone || f.writes != 0 || f.parentStatus != "doing" {
+		t.Fatalf("task=%+v parent=%s writes=%d err=%v", task, f.parentStatus, f.writes, err)
 	}
 }

@@ -143,10 +143,19 @@ func (p Provider) ListInIteration(ctx context.Context, it core.ProviderIteration
 	if err := p.ValidateTaskType(ctx); err != nil {
 		return nil, err
 	}
-	ids, err := p.issueIDsInIteration(ctx, it.ID, p.IssueTypeID)
+	requirementID, err := p.issueTypeByName(ctx, "需求")
 	if err != nil {
 		return nil, err
 	}
+	requirements, err := p.issueIDsInIteration(ctx, it.ID, requirementID)
+	if err != nil {
+		return nil, err
+	}
+	subtasks, err := p.issueIDsInIteration(ctx, it.ID, p.IssueTypeID)
+	if err != nil {
+		return nil, err
+	}
+	ids := append(requirements, subtasks...)
 	tasks := make([]core.Task, 0, len(ids))
 	for _, id := range ids {
 		task, err := p.Get(ctx, id)
@@ -193,41 +202,4 @@ func (p Provider) ListRequirements(ctx context.Context, it core.ProviderIteratio
 		out = append(out, Requirement{ID: issueID, Title: d.Data.Title, Description: description})
 	}
 	return out, nil
-}
-func (p Provider) CreateCarrierRequirement(ctx context.Context, it core.ProviderIteration, name string) (string, error) {
-	if err := p.ValidateTaskType(ctx); err != nil {
-		return "", core.NotApplied(err)
-	}
-	typeID, err := p.issueTypeByName(ctx, "需求")
-	if err != nil {
-		return "", core.NotApplied(err)
-	}
-	args := map[string]any{"projectID": p.ProjectID, "issueTypeID": typeID, "title": "MPCM: " + name, "fieldValues": []map[string]any{{"fieldID": "field011", "value": it.ID}}}
-	var r struct {
-		Result  string `json:"result"`
-		Message string `json:"message"`
-		Data    struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err = p.Client.Call(ctx, "create_new_issue", args, &r); err != nil {
-		return "", err
-	}
-	if err = check(r.Result, r.Message); err != nil {
-		return "", core.NotApplied(err)
-	}
-	if r.Data.ID == "" {
-		return "", errors.New("ONES carrier creation returned no ID; reconcile before retrying")
-	}
-	var detail detailResult
-	if err = p.Client.Call(ctx, "get_issue_details", map[string]any{"issueID": r.Data.ID}, &detail); err != nil {
-		return "", fmt.Errorf("ONES carrier requirement %q created but verification failed; reconcile before retrying: %w", r.Data.ID, err)
-	}
-	if err = check(detail.Result, detail.Message); err != nil {
-		return "", fmt.Errorf("ONES carrier requirement %q created but verification failed; reconcile before retrying: %w", r.Data.ID, err)
-	}
-	if detail.Data.ID != r.Data.ID || detail.Data.Project.ID != p.ProjectID || detail.Data.IssueType.ID != typeID || detail.Data.Sprint.ID != it.ID {
-		return "", fmt.Errorf("ONES carrier requirement %q created with unexpected project, type or iteration; reconcile before retrying", r.Data.ID)
-	}
-	return r.Data.ID, nil
 }

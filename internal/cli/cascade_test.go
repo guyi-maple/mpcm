@@ -76,20 +76,17 @@ func (h *cascadeHarness) status(id string) string {
 	if e != nil {
 		h.t.Fatal(e)
 	}
-	return v.Status
+	return string(v.Status)
 }
-func TestCascadeMultipleLevelsAndSiblings(t *testing.T) {
+func TestCascadeRequirementAndSiblings(t *testing.T) {
 	h := newCascadeHarness(t)
-	h.ok("task", "create", "--title", "root")
-	h.ok("task", "create", "--title", "branch", "--parent", "1")
-	h.ok("task", "create", "--title", "leaf", "--parent", "2")
-	h.ok("task", "create", "--title", "sibling", "--parent", "1")
-	c, o, e := h.complete("3")
-	if c != 0 || h.status("2") != "done" || h.status("1") != "todo" || !strings.Contains(o, `"auto_completed"`) {
+	h.ok("task", "create", "--title", "requirement")
+	h.ok("task", "create", "--title", "child-a", "--parent", "1")
+	h.ok("task", "create", "--title", "child-b", "--parent", "1")
+	if c, o, e := h.complete("2"); c != 0 || h.status("1") != "todo" {
 		t.Fatalf("%d %s %s", c, o, e)
 	}
-	c, o, e = h.complete("4")
-	if c != 0 || h.status("1") != "done" || !strings.Contains(o, `"id":"1"`) {
+	if c, o, e := h.complete("3"); c != 0 || h.status("1") != "done" || !strings.Contains(o, `"auto_completed"`) {
 		t.Fatalf("%d %s %s", c, o, e)
 	}
 	rec, err := h.svc.Coordination.Get(context.Background(), "1")
@@ -113,9 +110,13 @@ func TestCascadeLeaseConflictAndRetry(t *testing.T) {
 	}
 }
 
+type testTaskChildrenProvider interface {
+	ListDirectChildren(context.Context, string) ([]core.Task, error)
+}
+
 type uncertainParentProvider struct {
 	core.TaskProvider
-	core.TaskChildrenProvider
+	testTaskChildrenProvider
 	core.TaskCompletionProvider
 }
 
@@ -131,7 +132,7 @@ func TestCascadeUnknownWriteReturnsRecoveryCredential(t *testing.T) {
 	h.ok("task", "create", "--title", "root")
 	h.ok("task", "create", "--title", "child", "--parent", "1")
 	original := h.svc.Tasks
-	h.svc.Tasks = uncertainParentProvider{original, original.(core.TaskChildrenProvider), original.(core.TaskCompletionProvider)}
+	h.svc.Tasks = uncertainParentProvider{original, original.(testTaskChildrenProvider), original.(core.TaskCompletionProvider)}
 	c, out, e := h.complete("2")
 	var v struct {
 		Recovery *cascadeRecovery `json:"recovery"`
@@ -148,7 +149,7 @@ func TestCascadeUnknownWriteReturnsRecoveryCredential(t *testing.T) {
 	}
 }
 
-func TestCascadeChecksBackendChildrenOutsideLocalIteration(t *testing.T) {
+func TestCascadeUsesLocalChildrenOnly(t *testing.T) {
 	h := newCascadeHarness(t)
 	h.ok("task", "create", "--title", "root")
 	h.ok("task", "create", "--title", "child", "--parent", "1")
@@ -156,7 +157,7 @@ func TestCascadeChecksBackendChildrenOutsideLocalIteration(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, out, e := h.complete("2")
-	if c != 0 || h.status("1") != "todo" {
+	if c != 0 || h.status("1") != "done" {
 		t.Fatalf("code=%d output=%s err=%s", c, out, e)
 	}
 }
@@ -176,7 +177,7 @@ func TestCascadeAlreadyDoingParent(t *testing.T) {
 
 type rejectedParentProvider struct {
 	core.TaskProvider
-	core.TaskChildrenProvider
+	testTaskChildrenProvider
 	core.TaskCompletionProvider
 }
 
@@ -191,7 +192,7 @@ func TestCascadeKnownFailureReleasesParentLeaseAndCanResume(t *testing.T) {
 	h.ok("task", "create", "--title", "root")
 	h.ok("task", "create", "--title", "child", "--parent", "1")
 	original := h.svc.Tasks
-	h.svc.Tasks = rejectedParentProvider{original, original.(core.TaskChildrenProvider), original.(core.TaskCompletionProvider)}
+	h.svc.Tasks = rejectedParentProvider{original, original.(testTaskChildrenProvider), original.(core.TaskCompletionProvider)}
 	c, out, e := h.complete("2")
 	if c == 0 || !strings.Contains(e, "workflow not available") || h.status("1") != "doing" || strings.Contains(out, `"recovery"`) {
 		t.Fatalf("code=%d out=%s err=%s", c, out, e)

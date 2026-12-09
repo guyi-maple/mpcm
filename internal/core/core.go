@@ -13,7 +13,7 @@ var ErrLeaseConflict = errors.New("lease conflict")
 var ErrNotConfigured = errors.New("provider not configured")
 
 // TaskStatus 是 CLI 与所有任务 Provider 共用的状态协议。
-type TaskStatus = string
+type TaskStatus string
 
 const (
 	StatusTodo  TaskStatus = "todo"
@@ -21,18 +21,46 @@ const (
 	StatusDone  TaskStatus = "done"
 )
 
-func ValidTaskStatus(s string) bool { return s == StatusTodo || s == StatusDoing || s == StatusDone }
+func ValidTaskStatus(s TaskStatus) bool {
+	return s == StatusTodo || s == StatusDoing || s == StatusDone
+}
+
+type TaskType string
+
+const (
+	TaskRequirement TaskType = "requirement"
+	TaskSubtask     TaskType = "subtask"
+)
+
+// ValidateTaskShape 限制模型为需求及其直接子任务。
+func ValidateTaskShape(t Task) error {
+	if t.ID == "" || t.Title == "" || t.Version == "" || !ValidTaskStatus(t.Status) {
+		return errors.New("incomplete task data")
+	}
+	switch t.Type {
+	case TaskRequirement:
+		if t.ParentID != "" {
+			return errors.New("requirement cannot have a parent")
+		}
+	case TaskSubtask:
+		if t.ParentID == "" || t.ParentID == t.ID {
+			return errors.New("subtask requires a requirement parent")
+		}
+	default:
+		return errors.New("invalid task type")
+	}
+	return nil
+}
 
 type Task struct {
-	ID                  string     `json:"id"`
-	ParentID            string     `json:"parentId,omitempty"`
-	ProviderIterationID string     `json:"providerIterationId,omitempty"`
-	Title               string     `json:"title"`
-	Description         string     `json:"description"`
-	Status              TaskStatus `json:"status"`
-	ProviderStatus      string     `json:"providerStatus,omitempty"`
-	Version             string     `json:"version"`
-	DesignRefs          []string   `json:"designRefs"`
+	Type        TaskType   `json:"type" yaml:"type"`
+	ID          string     `json:"id"`
+	ParentID    string     `json:"parentId,omitempty"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	Status      TaskStatus `json:"status"`
+	Version     string     `json:"version"`
+	DesignRefs  []string   `json:"designRefs"`
 }
 type Design struct {
 	Overview string            `json:"overview"`
@@ -44,17 +72,23 @@ type TaskContext struct {
 	Details  map[string]string `json:"details"`
 }
 type Transition struct {
-	TaskID          string `json:"taskId"`
-	ExpectedVersion string `json:"expectedVersion"`
-	Actor           string `json:"actor"`
-	From            string `json:"from"`
-	To              string `json:"to"`
-	WorkflowID      string `json:"workflowId,omitempty"`
+	TaskID          string     `json:"taskId"`
+	ExpectedVersion string     `json:"expectedVersion"`
+	Actor           string     `json:"actor"`
+	From            TaskStatus `json:"from"`
+	To              TaskStatus `json:"to"`
 }
 
-// TaskProvider 管理任务；ParentID 表示单个直接上级，创建时确定且允许任意深度。
+// TaskHierarchy 描述任务层级；顶层为第 1 层，已知且 MaxDepth 为 0 表示无限制。
+type TaskHierarchy struct {
+	Known    bool `json:"known"`
+	MaxDepth int  `json:"maxDepth"`
+}
+
+// TaskProvider 管理任务；ParentID 表示单个直接上级。
 // 状态必须映射到 todo、doing、done，版本由后端维护。设计引用由 CLI 独立存储。
 type TaskProvider interface {
+	Hierarchy() TaskHierarchy
 	SelfCheck(context.Context) (TaskProviderCheck, error)
 	List(context.Context) ([]Task, error)
 	Get(context.Context, string) (Task, error)
@@ -75,22 +109,9 @@ type TaskCompletionProvider interface {
 	IsTaskComplete(context.Context, string) (bool, error)
 }
 
-// TaskChildrenProvider 返回后端中完整的直接子任务，不能只返回本地迭代成员。
-type TaskChildrenProvider interface {
-	ListDirectChildren(context.Context, string) ([]Task, error)
-}
-
-// ExternalParentProvider 区分 Provider 外部父项（如 ONES 需求）与未同步的普通任务。
-type ExternalParentProvider interface {
-	IsExternalParent(context.Context, string) (bool, error)
-}
-
 func (s Service) EnsureTaskMutable(ctx context.Context, id string) error {
-	p, ok := s.Tasks.(TaskCompletionProvider)
-	if !ok {
-		return errors.New("task provider does not support completion checks")
-	}
-	done, err := p.IsTaskComplete(ctx, id)
+	task, err := s.Get(ctx, id)
+	done := task.Status == StatusDone
 	if err != nil {
 		return err
 	}
@@ -143,18 +164,20 @@ type Service struct {
 	Coordination  CoordinationProvider
 	Storage       StorageProvider
 	TaskNamespace string
+	TaskData      IterationTaskDataStore
+	IterationID   string
 }
 
 func (s Service) List(c context.Context) ([]Task, error) {
-	if s.Tasks == nil {
+	if s.TaskData == nil || s.IterationID == "" {
 		return nil, ErrNotConfigured
 	}
-	tasks, err := s.Tasks.List(c)
+	tasks, err := s.TaskData.ListTaskData(c, s.IterationID, s.TaskNamespace)
 	if err != nil {
 		return nil, err
 	}
-	if s.Storage != nil {
-		for i := range tasks {
+	for i := range tasks {
+		if s.Storage != nil {
 			refs, _, e := s.Storage.GetReferences(c, s.TaskNamespace, tasks[i].ID)
 			if e != nil {
 				return nil, e
@@ -165,12 +188,12 @@ func (s Service) List(c context.Context) ([]Task, error) {
 	return tasks, nil
 }
 func (s Service) Get(c context.Context, id string) (Task, error) {
-	if s.Tasks == nil {
+	if s.TaskData == nil || s.IterationID == "" {
 		return Task{}, ErrNotConfigured
 	}
-	t, err := s.Tasks.Get(c, id)
+	t, err := s.TaskData.GetTaskData(c, s.IterationID, s.TaskNamespace, id)
 	if err != nil {
-		return t, err
+		return Task{}, err
 	}
 	if s.Storage != nil {
 		refs, _, e := s.Storage.GetReferences(c, s.TaskNamespace, id)
@@ -225,7 +248,7 @@ func (s Service) SetRefs(c context.Context, id, version string, refs []string, c
 		return Task{}, NotApplied(ErrNotConfigured)
 	}
 	return s.write(c, id, credential, token, func() (Task, error) {
-		t, err := s.Tasks.Get(c, id)
+		t, err := s.Get(c, id)
 		if err != nil {
 			return Task{}, NotApplied(err)
 		}
@@ -296,5 +319,28 @@ func (s Service) Transition(c context.Context, t Transition, credential string, 
 	if t.TaskID == "" || t.ExpectedVersion == "" || t.Actor == "" || !ValidTaskStatus(t.From) || !ValidTaskStatus(t.To) || t.From == t.To {
 		return Task{}, NotApplied(errors.New("invalid transition"))
 	}
-	return s.write(c, t.TaskID, credential, token, func() (Task, error) { return s.Tasks.UpdateStatus(c, t) })
+	return s.write(c, t.TaskID, credential, token, func() (Task, error) {
+		current, err := s.Get(c, t.TaskID)
+		if err != nil {
+			return Task{}, NotApplied(err)
+		}
+		if current.Version != t.ExpectedVersion || current.Status != t.From {
+			return Task{}, NotApplied(errors.New("version or status conflict"))
+		}
+		updated, err := s.Tasks.UpdateStatus(c, t)
+		if err != nil {
+			return Task{}, err
+		}
+		if updated.ID != current.ID || updated.Type != current.Type || updated.ParentID != current.ParentID || updated.Status != t.To {
+			return Task{}, fmt.Errorf("task %q updated remotely but returned unexpected data; reconcile", t.TaskID)
+		}
+
+		if s.TaskData == nil {
+			return Task{}, fmt.Errorf("task %q updated remotely but local storage unavailable; reconcile", t.TaskID)
+		}
+		if err = s.TaskData.PutTaskData(context.WithoutCancel(c), s.IterationID, s.TaskNamespace, updated); err != nil {
+			return Task{}, fmt.Errorf("task %q updated remotely but local update failed; reconcile: %w", t.TaskID, err)
+		}
+		return updated, nil
+	})
 }

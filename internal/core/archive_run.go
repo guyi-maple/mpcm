@@ -32,9 +32,8 @@ func NotApplied(err error) error {
 // that guards ordinary iteration writes.
 func (s Service) ArchiveIteration(ctx context.Context, id string) error {
 	storage, ok := s.Storage.(ArchiveStorage)
-	completion, canCheck := s.Tasks.(TaskCompletionProvider)
 	tasks, canArchive := s.Tasks.(TaskArchiveProvider)
-	if !ok || !canCheck || !canArchive || s.TaskNamespace == "" {
+	if !ok || !canArchive || s.TaskNamespace == "" {
 		return ErrNotConfigured
 	}
 	return WithIterationLock(ctx, s.Coordination, id, "iteration archive", IterationLockTTL, func() error {
@@ -50,7 +49,7 @@ func (s Service) ArchiveIteration(ctx context.Context, id string) error {
 			// Continue from that snapshot instead of reading mutable backend data again.
 			_, snapshotErr := storage.GetIterationArchive(ctx, id)
 			if phase == "" || errors.Is(snapshotErr, fs.ErrNotExist) {
-				snapshot, err := s.prepareArchive(ctx, storage, completion, id)
+				snapshot, err := s.prepareArchive(ctx, storage, id)
 				if err != nil {
 					return NotApplied(err)
 				}
@@ -103,7 +102,7 @@ func (s Service) ArchiveIteration(ctx context.Context, id string) error {
 	})
 }
 
-func (s Service) prepareArchive(ctx context.Context, storage ArchiveStorage, completion TaskCompletionProvider, id string) (IterationArchive, error) {
+func (s Service) prepareArchive(ctx context.Context, storage ArchiveStorage, id string) (IterationArchive, error) {
 	items, err := storage.ListIterations(ctx)
 	if err != nil {
 		return IterationArchive{}, err
@@ -131,9 +130,8 @@ func (s Service) prepareArchive(ctx context.Context, storage ArchiveStorage, com
 			return IterationArchive{}, fmt.Errorf("task %q has an unresolved write", taskID)
 		}
 	}
-	if err = CheckIterationTasksComplete(ctx, completion, ids); err != nil {
-		return IterationArchive{}, err
-	}
+	s.IterationID = id
+	s.TaskData, _ = s.Storage.(IterationTaskDataStore)
 	s.Storage, err = storage.IterationDesignStore(ctx, id)
 	if err != nil {
 		return IterationArchive{}, err
@@ -147,6 +145,9 @@ func (s Service) prepareArchive(ctx context.Context, storage ArchiveStorage, com
 		task, err := s.Get(ctx, taskID)
 		if err != nil {
 			return IterationArchive{}, err
+		}
+		if task.Status != StatusDone {
+			return IterationArchive{}, fmt.Errorf("task %q is not complete", taskID)
 		}
 		all = append(all, task)
 	}

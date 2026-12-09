@@ -45,6 +45,8 @@ func (t tasks) SelfCheck(ctx context.Context) (core.TaskProviderCheck, error) {
 	return core.TaskProviderCheck{Provider: "test", Issues: []string{}, Unverified: []string{}}, err
 }
 
+func (tasks) Hierarchy() core.TaskHierarchy { return core.TaskHierarchy{Known: true} }
+
 type designs struct{ *store }
 
 // New initializes the test repository under a cross-process lock.

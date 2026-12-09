@@ -16,11 +16,11 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `provider task connect yaml\|ones` | 指定 YAML 任务文件或连接 ONES。默认使用配置文件旁的 `tasks.yaml` |
-| `provider task info` / `provider task check` | 查看连接 / 自检；ONES 可选 `--requirement ID` 检查当前边 |
+| `provider task connect yaml\|ones\|jira` | 指定 YAML 任务文件或连接远端 Provider。默认使用配置文件旁的 `tasks.yaml` |
+| `provider task info` / `provider task check` | 查看连接 / 通用只读自检；ONES 指定需求检查使用 `provider task ones check --requirement ID` |
 | `provider coordination connect git` / `info` | 配置 / 查看 Git 协调 |
 | `provider storage connect file` / `info` | 配置 / 查看文件存储 |
-| `provider task ones ...` | ONES 专属命令 |
+| `provider task ones ...` / `provider task jira ...` | Provider 专属查询和工作流配置 |
 | `completion bash\|zsh\|fish\|powershell` | 输出对应 Shell 的补全脚本 |
 | `version` | 输出版本 |
 
@@ -45,14 +45,15 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `task create --title TEXT` | 创建任务；可选 `--description`、`--description-file`、`--parent` |
-| `task sync` | 同步绑定远端迭代的任务成员，只新增关联 |
-| `task list` / `get ID` / `context ID` | 列表 / 详情 / 任务及关联设计 |
+| `task create --title TEXT` | 不带 `--parent` 创建需求；带父需求 ID 创建直接子任务，可选 `--description` 或 `--description-file` |
+| `task sync` | 同步绑定远端迭代的需求和子任务，刷新本地快照并保留现有成员 |
+| `task list` / `get ID` / `context ID` | 从本地快照读取列表 / 详情 / 任务及关联设计 |
+| `task hierarchy-limit` | 查看所选 Provider 的任务层级能力 |
 | `task children ID` / `tree [ID]` | 直接子任务 / 层级 |
 | `task refs ID` | 在租约下整体替换章节引用 |
 | `task transition ID` | 在租约下使用版本和统一状态流转 |
-| `task cascade ID --actor USER` | 从已完成任务重试逐级完成上级 |
+| `task cascade ID --actor USER` | 从已完成子任务重试完成父需求 |
 | `task lease claim\|get\|renew\|release` | 领取、查看、续租、释放 |
 | `task lease recover\|finish-recovery` | 启动并完成任务租约恢复 |
 
-`task transition` 需要 `--actor`、`--from`、`--to`、`--version`、`--credential`、`--fence`。ONES 多个候选工作流需要 `--ones-workflow ID`；自动完成上级时可另用 `--parent-ones-workflow ID`。见[任务与层级](../guides/tasks-and-hierarchy.md)。
+`task transition` 需要 `--actor`、`--from`、`--to`、`--version`、`--credential`、`--fence`。有多个候选工作流时使用所选 Provider 的专属配置；见 [ONES 工作流](../guides/ones-workflows.md)、[Jira Cloud](../providers/jira.md)和[任务与层级](../guides/tasks-and-hierarchy.md)。

@@ -11,9 +11,11 @@ CLI 默认读取当前目录的 `.mpcm/providers.yaml`。设置 `MPCM_CONFIG=/pa
 | Provider 选择和当前迭代 | Provider 配置文件 |
 | YAML 任务 | 配置文件旁的 `tasks.yaml`，或 `provider task connect yaml --path` 指定的文件 |
 | Git 协调记录 | 选定 Git 仓库中的专用 refs |
-| 迭代、成员、绑定、设计、引用、归档 | File Storage 目录；默认配置文件所在目录 |
-| ONES 任务和需求 | ONES；本地 Storage 保存迭代绑定和承载需求关联 |
-| ONES Token | 使用者提供的受限权限文件；配置仅保存路径 |
+| 迭代、任务快照与成员、绑定、设计、引用、归档 | File Storage 目录；默认配置文件所在目录。任务快照与成员保存在 `iteration-tasks.yaml` |
+| ONES / Jira Cloud 远端工作项 | 对应远端系统；本地 Storage 另存迭代任务快照 |
+| ONES / Jira API Token | 使用者提供的受限权限文件；配置仅保存路径 |
+
+当前开发版本没有从旧版仅含任务 ID 的迭代成员数据自动迁移到完整快照的功能。旧数据需要另行保留和核对；可使用新的空存储目录开始，不要直接删除未备份的数据。
 
 配置、状态和工作项属于不同存储，不是原子备份。多机协作要求共享各自需要的实际资源；见[多机协作](../guides/collaboration.md)。
 
@@ -23,6 +25,8 @@ Token 文件必须为普通文件且权限仅允许所有者访问。租约凭�
 
 ## ONES 配置的两层含义
 
-`--status-map STATUS_ID=todo|doing|done` 是子任务统一状态映射，重连需重新提供；`workflow set-status` 是需求业务步骤到状态**名称**的映射，`workflow set-route` 设置需求状态间的中间步骤。重连相同 ONES 地址和项目保留需求工作流配置；连接其他项目不会沿用该项目配置。
+`--status-map STATUS_ID=todo|doing|done` 是子任务统一状态映射，重连需重新提供；`workflow set-status` 是需求业务步骤到状态**名称**的映射，`workflow set-route` 设置需求状态间的中间步骤，`workflow set-transition` 选择子任务流转 ID。重连相同 ONES 地址和项目保留需求工作流配置；连接其他项目不会沿用该项目配置。
 
 详细参数见[接入 ONES](../guides/ones-setup.md)。
+
+Jira 使用 `workflow set-status --state doing|done --id STATUS_ID` 配置目标状态，详见 [Jira Cloud](../providers/jira.md)。

@@ -10,16 +10,17 @@
 
 | 类型 | 支持的实现 | 未配置时 |
 | --- | --- | --- |
-| Task | [YAML](providers/yaml.md)、[ONES](providers/ones.md) | 默认使用 YAML，任务文件为配置文件旁的 `tasks.yaml`，通常是 `.mpcm/tasks.yaml` |
+| Task | [YAML](providers/yaml.md)、[ONES](providers/ones.md)、[Jira Cloud](providers/jira.md) | 默认使用 YAML，任务文件为配置文件旁的 `tasks.yaml`，通常是 `.mpcm/tasks.yaml` |
 | Coordination | [Git](providers/git-and-file.md#git-coordination) | 从当前目录发现 Git 仓库。发现失败时，依赖协调的操作须先连接有效仓库 |
 | Storage | [File](providers/git-and-file.md#file-storage) | 使用 Provider 配置文件所在目录。配置文件默认为 `.mpcm/providers.yaml` |
 
 ## Provider 特殊能力
 
-- [YAML](providers/yaml.md)支持本地任务文件、层级任务和保留历史的归档。
+- [YAML](providers/yaml.md)支持本地任务文件、两级任务和保留历史的归档。
 - [ONES](providers/ones.md)支持远端迭代同步、需求驱动建任务和需求状态流转。[接入 ONES](guides/ones-setup.md) · [ONES 工作流](guides/ones-workflows.md) · [ONES 专属命令](reference/ones-cli.md)
+- [Jira Cloud](providers/jira.md)支持 Scrum sprint 绑定、任务同步、创建和状态流转。
 - [Git](providers/git-and-file.md#git-coordination)将协调记录放在 Git refs 中。[本地与多机协作](guides/collaboration.md)
-- [File](providers/git-and-file.md#file-storage)保存迭代设计、引用及可恢复的归档状态。[归档与恢复](guides/archive-and-recovery.md)
+- [File](providers/git-and-file.md#file-storage)保存迭代任务快照、设计、引用及可恢复的归档状态。[归档与恢复](guides/archive-and-recovery.md)
 
 ## 开始使用
 

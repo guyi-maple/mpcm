@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"mpcm/internal/core"
-	"mpcm/internal/output"
 	"strings"
 	"testing"
 )
@@ -100,7 +99,7 @@ func TestIterationRequirementAndTaskQueries(t *testing.T) {
 		t.Fatalf("%+v %v", reqs, err)
 	}
 	tasks, err := p.ListInIteration(ctx, core.ProviderIteration{ID: "sprint"})
-	if err != nil || len(tasks) != 1 || tasks[0].ID != "task1" || tasks[0].ParentID != "req1" {
+	if err != nil || len(tasks) != 2 || tasks[0].ID != "req1" || tasks[0].Type != core.TaskRequirement || tasks[1].ID != "task1" || tasks[1].Type != core.TaskSubtask || tasks[1].ParentID != "req1" {
 		t.Fatalf("%+v %v", tasks, err)
 	}
 	f.tooMany = true
@@ -109,32 +108,6 @@ func TestIterationRequirementAndTaskQueries(t *testing.T) {
 	}
 	if _, err = p.ListInIteration(ctx, core.ProviderIteration{ID: "bad'"}); err == nil {
 		t.Fatal("unsafe ID accepted")
-	}
-}
-func TestCreateCarrierAndRequirementTask(t *testing.T) {
-	f := &workflowClient{}
-	p := Provider{Client: f, ProjectID: "project", IssueTypeID: "subtype"}
-	ctx := context.Background()
-	id, err := p.CreateCarrierRequirement(ctx, core.ProviderIteration{ID: "sprint"}, "Sprint 1")
-	if err != nil || id != "new" || f.created[0]["issueTypeID"] != "reqtype" {
-		t.Fatalf("%q %v %+v", id, err, f.created)
-	}
-	var out bytes.Buffer
-	settings := map[string]string{"project": "project", "issue_type": "subtype"}
-	err = commandWithInput(output.WithJSON(ctx, true), []string{"task", "create", "--iteration", "sprint", "--requirement", "req1", "--title", "work", "--description", "details"}, settings, strings.NewReader(""), &out, f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(f.created) != 2 || f.created[1]["parentID"] != "req1" || f.created[1]["issueTypeID"] != "subtype" {
-		t.Fatalf("%+v", f.created)
-	}
-	if !json.Valid(out.Bytes()) {
-		t.Fatal(out.String())
-	}
-	before := len(f.created)
-	err = commandWithInput(ctx, []string{"task", "create", "--iteration", "sprint", "--requirement", "wrong", "--title", "x"}, settings, strings.NewReader(""), &bytes.Buffer{}, f)
-	if err == nil || len(f.created) != before {
-		t.Fatalf("wrong parent accepted: %v", err)
 	}
 }
 func TestWrongTaskTypeRejectedBeforeWrites(t *testing.T) {
@@ -193,17 +166,13 @@ func TestIterationQueryPaginationAndRepeatedCursor(t *testing.T) {
 	}
 }
 
-func TestApproveRequirementsReportsPartialFailure(t *testing.T) {
-	for _, jsonMode := range []bool{false, true} {
+func TestLegacyRequirementWritesRejected(t *testing.T) {
+	for _, action := range []string{"approve", "reconcile"} {
 		f := &workflowClient{}
 		var out bytes.Buffer
-		ctx := output.WithJSON(context.Background(), jsonMode)
-		err := commandWithInput(ctx, []string{"requirement", "approve", "--iteration", "sprint"}, map[string]string{"project": "project"}, strings.NewReader(""), &out, f)
-		if err == nil || !strings.Contains(err.Error(), "1 of 1") || !strings.Contains(out.String(), "req1") || !strings.Contains(out.String(), "failed") {
-			t.Fatalf("json=%v output=%q error=%v", jsonMode, out.String(), err)
-		}
-		if jsonMode && !json.Valid(out.Bytes()) {
-			t.Fatal(out.String())
+		err := commandWithInput(context.Background(), []string{"requirement", action, "--iteration", "sprint"}, map[string]string{"project": "project"}, strings.NewReader(""), &out, f)
+		if err == nil || len(f.created) != 0 || len(f.calls) != 0 {
+			t.Fatalf("%s: calls=%v error=%v", action, f.calls, err)
 		}
 	}
 }

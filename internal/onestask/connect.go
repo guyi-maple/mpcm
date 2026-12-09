@@ -22,7 +22,7 @@ type statusMappings map[string]string
 func (m statusMappings) String() string { return "ID=todo|doing|done" }
 func (m statusMappings) Set(value string) error {
 	id, status, ok := strings.Cut(value, "=")
-	if !ok || strings.TrimSpace(id) == "" || !core.ValidTaskStatus(status) {
+	if !ok || strings.TrimSpace(id) == "" || !core.ValidTaskStatus(core.TaskStatus(status)) {
 		return errors.New("--status-map requires ID=todo|doing|done")
 	}
 	if old, exists := m[id]; exists && old != status {

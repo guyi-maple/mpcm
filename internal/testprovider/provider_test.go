@@ -15,8 +15,16 @@ func TestConcurrentClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, err := s.Create(ctx, core.Task{Title: "task"})
+	if err := s.Storage.(core.IterationStore).CreateIteration(ctx, core.Iteration{ID: "i", Name: "I", State: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	s.IterationID = "i"
+	s.TaskData = s.Storage.(core.IterationTaskDataStore)
+	task, err := s.Create(ctx, core.Task{Type: core.TaskRequirement, Title: "task"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.TaskData.PutTaskData(ctx, "i", s.TaskNamespace, task); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup

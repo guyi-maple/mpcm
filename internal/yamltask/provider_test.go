@@ -112,11 +112,11 @@ func TestParentValidationAndPersistence(t *testing.T) {
 	if _, err := p.Create(ctx, core.Task{Title: "missing", ParentID: "missing"}); err == nil {
 		t.Fatal("missing parent accepted")
 	}
-	parent, err := p.Create(ctx, core.Task{Title: "parent"})
+	parent, err := p.Create(ctx, core.Task{Type: core.TaskRequirement, Title: "parent"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	child, err := p.Create(ctx, core.Task{Title: "child", ParentID: parent.ID})
+	child, err := p.Create(ctx, core.Task{Type: core.TaskSubtask, Title: "child", ParentID: parent.ID})
 	if err != nil {
 		t.Fatal(err)
 	}

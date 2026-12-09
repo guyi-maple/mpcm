@@ -4,13 +4,13 @@ package providerconfig
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mpcm/internal/core"
 	"mpcm/internal/filestorage"
 	"mpcm/internal/gitcoordination"
+	"mpcm/internal/jiratask"
 	"mpcm/internal/onestask"
 	"mpcm/internal/yamltask"
 	"os"
@@ -74,8 +74,10 @@ func save(kind, name string, settings map[string]string) error {
 	if err != nil {
 		return err
 	}
-	if kind == "task" && name == "ones" && cfg.Task.Name == "ones" && cfg.Task.Settings["project"] == settings["project"] && cfg.Task.Settings["url"] == settings["url"] {
-		if workflow := cfg.Task.Settings["workflow_config"]; workflow != "" { settings["workflow_config"] = workflow }
+	if kind == "task" && cfg.Task.Name == name {
+		if adapter, ok := taskCommandAdapters[name]; ok && adapter.mergeSettings != nil {
+			adapter.mergeSettings(cfg.Task.Settings, settings)
+		}
 	}
 	v := Selection{Name: name, Settings: settings}
 	if kind == "task" {
@@ -124,26 +126,20 @@ func (c Config) Resolve(s core.Service) (core.Service, error) {
 			path := settingPath(task)
 			s.Tasks = yamltask.Provider{Path: path}
 			s.TaskNamespace = "yaml:" + path
-		case "ones":
-			settings := task.Settings
-			var mapping map[string]string
-			if raw := settings["status_map"]; raw != "" {
-				if err := json.Unmarshal([]byte(raw), &mapping); err != nil {
-					return s, fmt.Errorf("invalid ONES status mapping: %w", err)
-				}
-				for id, status := range mapping {
-					if id == "" || !core.ValidTaskStatus(status) {
-						return s, fmt.Errorf("invalid ONES status mapping for %q", id)
-					}
-				}
-			}
-			workflow, err := onestask.ParseWorkflowConfig(settings["workflow_config"])
+		case "jira":
+			provider, err := jiratask.ResolveSettings(task.Settings)
 			if err != nil {
 				return s, err
 			}
-			s.Tasks = onestask.Provider{Client: onestask.HTTPClient{URL: settings["url"], TokenFile: settings["token_file"]}, ProjectID: settings["project"], IssueTypeID: settings["issue_type"], StatusMap: mapping, Workflow: workflow}
-			s.TaskNamespace = "ones:" + settings["url"] + ":" + settings["project"]
-
+			s.Tasks = provider
+			s.TaskNamespace = "jira:" + task.Settings["url"] + ":" + task.Settings["project"]
+		case "ones":
+			provider, err := onestask.FromSettings(task.Settings)
+			if err != nil {
+				return s, err
+			}
+			s.Tasks = provider
+			s.TaskNamespace = "ones:" + task.Settings["url"] + ":" + task.Settings["project"]
 		default:
 			return s, fmt.Errorf("unknown task provider %q", task.Name)
 		}
@@ -191,7 +187,7 @@ type providerCommands struct {
 }
 
 var commands = map[string]map[string]providerCommands{
-	"task":         {"yaml": {yamltask.Connect, yamltask.Command}, "ones": {onestask.Connect, onestask.Command}},
+	"task":         {"yaml": {yamltask.Connect, yamltask.Command}, "ones": {onestask.Connect, onestask.Command}, "jira": {jiratask.Connect, jiratask.Command}},
 	"coordination": {"git": {gitcoordination.Connect, gitcoordination.Command}},
 	"storage":      {"file": {filestorage.Connect, filestorage.Command}},
 }
@@ -261,7 +257,8 @@ func command(ctx context.Context, kind, expected string, args []string, in io.Re
 	if settings == nil {
 		settings = map[string]string{"path": selection.Path}
 	}
-	if kind == "task" && selection.Name == "ones" && len(args) >= 2 && args[0] == "workflow" && (args[1] == "set-status" || args[1] == "set-route") {
+	// Provider 命令仅通过修改副本声明配置更新，组装层负责原子持久化。
+	if kind == "task" {
 		updated := make(map[string]string, len(settings))
 		for key, value := range settings {
 			updated[key] = value
@@ -271,7 +268,7 @@ func command(ctx context.Context, kind, expected string, args []string, in io.Re
 			return err
 		}
 		if !reflect.DeepEqual(updated, settings) {
-			if err := updateONESWorkflow(selection, updated["workflow_config"]); err != nil {
+			if err := updateTaskSettings(selection, updated); err != nil {
 				return err
 			}
 		}
@@ -282,7 +279,7 @@ func command(ctx context.Context, kind, expected string, args []string, in io.Re
 }
 
 // 配置更新持锁并检查连接未变，避免覆盖并发切换的 Provider 或其他设置。
-func updateONESWorkflow(original Selection, workflow string) error {
+func updateTaskSettings(original Selection, settings map[string]string) error {
 	path := Path()
 	lock := flock.New(path + ".lock")
 	if err := lock.Lock(); err != nil {
@@ -296,10 +293,7 @@ func updateONESWorkflow(original Selection, workflow string) error {
 	if !reflect.DeepEqual(cfg.Task, original) {
 		return errors.New("task provider configuration changed; retry workflow update")
 	}
-	if cfg.Task.Settings == nil {
-		cfg.Task.Settings = map[string]string{}
-	}
-	cfg.Task.Settings["workflow_config"] = workflow
+	cfg.Task.Settings = settings
 	b, err := yaml.Marshal(cfg)
 	if err != nil {
 		return err

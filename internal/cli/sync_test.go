@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"mpcm/internal/core"
 	"mpcm/internal/filestorage"
-	"mpcm/internal/providerconfig"
 	"mpcm/internal/testprovider"
 	"os"
 	"path/filepath"
@@ -15,10 +14,12 @@ import (
 )
 
 type remoteIterationTasks struct {
-	tasks          map[string]core.Task
-	next, carriers int
-	fail           bool
+	tasks map[string]core.Task
+	next  int
+	fail  bool
 }
+
+func (*remoteIterationTasks) Hierarchy() core.TaskHierarchy { return core.TaskHierarchy{Known: true} }
 
 func (*remoteIterationTasks) SelfCheck(context.Context) (core.TaskProviderCheck, error) {
 	return core.TaskProviderCheck{}, nil
@@ -55,13 +56,6 @@ func (p *remoteIterationTasks) CreateInIteration(_ context.Context, t core.Task,
 	p.tasks[t.ID] = t
 	return t, nil
 }
-func (p *remoteIterationTasks) CreateCarrierRequirement(_ context.Context, it core.ProviderIteration, name string) (string, error) {
-	if it.ID != "remote-iteration" || name != "Iteration" {
-		return "", fmt.Errorf("bad carrier scope")
-	}
-	p.carriers++
-	return "carrier", nil
-}
 func (p *remoteIterationTasks) ListInIteration(_ context.Context, it core.ProviderIteration) ([]core.Task, error) {
 	if p.fail {
 		return nil, fmt.Errorf("remote failed")
@@ -71,7 +65,7 @@ func (p *remoteIterationTasks) ListInIteration(_ context.Context, it core.Provid
 	}
 	return p.List(context.Background())
 }
-func TestCarrierAndSyncWorkflow(t *testing.T) {
+func TestRequirementAndSyncWorkflow(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "config.yaml"))
 	svc, err := testprovider.New(filepath.Join(dir, "state"))
@@ -94,14 +88,14 @@ func TestCarrierAndSyncWorkflow(t *testing.T) {
 	run(0, "iteration", "bind", "i", "--provider-iteration", "remote-iteration")
 	run(0, "task", "create", "--title", "one")
 	run(0, "task", "create", "--title", "two")
-	if remote.carriers != 1 || remote.tasks["task1"].ParentID != "carrier" || remote.tasks["task2"].ParentID != "carrier" {
-		t.Fatalf("carrier not reused: %+v", remote)
+	if remote.tasks["task1"].Type != core.TaskRequirement || remote.tasks["task2"].Type != core.TaskRequirement {
+		t.Fatalf("expected requirements: %+v", remote.tasks)
 	}
 	run(0, "task", "create", "--title", "child", "--parent", "task1")
-	if remote.tasks["task3"].ParentID != "task1" || remote.carriers != 1 {
-		t.Fatal("nested parent incorrect")
+	if remote.tasks["task3"].Type != core.TaskSubtask || remote.tasks["task3"].ParentID != "task1" {
+		t.Fatal("subtask mapping incorrect")
 	}
-	remote.tasks["external"] = core.Task{ID: "external", Title: "external task", ParentID: "requirement", Status: "todo", Version: "1"}
+	remote.tasks["external"] = core.Task{ID: "external", Type: core.TaskRequirement, Title: "external task", Status: "todo", Version: "1"}
 	remote.fail = true
 	run(1, "task", "sync")
 	remote.fail = false
@@ -115,43 +109,9 @@ func TestCarrierAndSyncWorkflow(t *testing.T) {
 	if err != nil || len(ids) != 4 {
 		t.Fatalf("sync not idempotent %v %v", ids, err)
 	}
-	if got := run(0, "task", "get", "external"); !strings.Contains(got, "requirement") {
+	remote.tasks["external"] = core.Task{ID: "external", Type: core.TaskRequirement, Title: "changed remotely", Status: "todo", Version: "2"}
+	if got := run(0, "task", "get", "external"); !strings.Contains(got, "external task") || strings.Contains(got, "changed remotely") {
 		t.Fatal(got)
-	}
-}
-
-func TestONESCreateUsesBoundIterationLock(t *testing.T) {
-	dir := t.TempDir()
-	svc, err := testprovider.New(filepath.Join(dir, "state"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := svc.Storage.(filestorage.Provider)
-	ctx := context.Background()
-	if err = store.CreateIteration(ctx, core.Iteration{ID: "local", Name: "I", State: "active"}); err != nil {
-		t.Fatal(err)
-	}
-	namespace := "ones:https://example.invalid/mcp:project"
-	if err = store.BindProviderIteration(ctx, "local", namespace, core.ProviderIteration{ID: "remote"}); err != nil {
-		t.Fatal(err)
-	}
-	cfg := providerconfig.Config{Task: providerconfig.Selection{Name: "ones", Settings: map[string]string{"url": "https://example.invalid/mcp", "project": "project", "issue_type": "subtype"}}}
-	calls := 0
-	fn := func() error { calls++; return core.NotApplied(fmt.Errorf("validation failure")) }
-	err = guardONESCreate(ctx, cfg, svc, []string{"task", "create", "--iteration", "remote"}, fn)
-	if err == nil || calls != 1 {
-		t.Fatalf("%v calls %d", err, calls)
-	}
-	lock, err := svc.Coordination.Get(ctx, core.IterationLockKey("local"))
-	if err != nil || lock.State != "available" {
-		t.Fatalf("preflight failure retained lock: %+v %v", lock, err)
-	}
-	if err = store.AdvanceArchivePhase(ctx, "local", "", core.ArchiveFrozen); err != nil {
-		t.Fatal(err)
-	}
-	err = guardONESCreate(ctx, cfg, svc, []string{"task", "create", "--iteration=remote"}, fn)
-	if err == nil || calls != 1 {
-		t.Fatalf("frozen create accepted: %v calls %d", err, calls)
 	}
 }
 
@@ -177,7 +137,7 @@ func TestProviderCreateDispatchReleasesLockOnInvalidInput(t *testing.T) {
 	}
 	var out, errout bytes.Buffer
 	code := ExecuteWithService([]string{"provider", "task", "ones", "task", "create", "--iteration", "remote", "--requirement", "req"}, strings.NewReader(""), &out, &errout, svc)
-	if code == 0 || !strings.Contains(errout.String(), "--title") {
+	if code == 0 || !strings.Contains(errout.String(), "use task create") {
 		t.Fatalf("%d %q", code, errout.String())
 	}
 	r, err := svc.Coordination.Get(ctx, core.IterationLockKey("i"))

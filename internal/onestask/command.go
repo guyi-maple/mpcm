@@ -9,7 +9,6 @@ import (
 	"io"
 	"mpcm/internal/core"
 	"mpcm/internal/output"
-	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -24,11 +23,56 @@ func command(ctx context.Context, args []string, settings map[string]string, out
 }
 func commandWithInput(ctx context.Context, args []string, settings map[string]string, in io.Reader, out io.Writer, client Client) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		_, err := fmt.Fprintln(out, "ONES task provider commands:\n  info             Show configured project and work item type\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  requirement list List iteration requirements\n  requirement approve Approve all iteration requirements\n  requirement reconcile Recheck direct subtasks and complete a requirement\n  task create      Create a subtask under a requirement\n  workflow         Show or configure requirement workflow\n  status list      List ONES project status IDs\n  status mappings  Show configured status mappings\n  --help           Show this help")
+		_, err := fmt.Fprintln(out, "ONES task provider commands:\n  info             Show configured project and work item type\n  project search   Search projects by name\n  issue-type list  List project work item types\n  iteration list   List project iterations\n  iteration search Search project iterations by name\n  requirement list List iteration requirements\n  workflow         Show or configure requirement workflow\n  status list      List ONES project status IDs\n  status mappings  Show configured status mappings\n  --help           Show this help")
 		return err
 	}
 	switch args[0] {
+	case "check":
+		fs := flag.NewFlagSet("ones check", flag.ContinueOnError)
+		fs.SetOutput(out)
+		id := fs.String("requirement", "", "requirement ID")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 || strings.TrimSpace(*id) == "" {
+			return errors.New("check requires --requirement ID")
+		}
+		workflow, err := ParseWorkflowConfig(settings["workflow_config"])
+		if err != nil {
+			return err
+		}
+		p := Provider{Client: client, ProjectID: settings["project"], IssueTypeID: settings["issue_type"], Workflow: workflow}
+		report, err := p.SelfCheckRequirement(ctx, *id)
+		if err != nil {
+			return err
+		}
+		if err := output.Write(out, output.JSON(ctx), report); err != nil {
+			return err
+		}
+		if len(report.Issues) > 0 {
+			return fmt.Errorf("ONES self-check found %d issue(s)", len(report.Issues))
+		}
+		return nil
 	case "workflow":
+		if len(args) > 1 && args[1] == "transitions" {
+			fs := flag.NewFlagSet("workflow transitions", flag.ContinueOnError)
+			fs.SetOutput(out)
+			id := fs.String("task", "", "task ID")
+			if err := fs.Parse(args[2:]); err != nil {
+				return err
+			}
+			if fs.NArg() != 0 || strings.TrimSpace(*id) == "" {
+				return errors.New("workflow transitions requires --task ID")
+			}
+			var result json.RawMessage
+			if err := client.Call(ctx, "get_issue_executable_workflows", map[string]any{"issueID": *id}, &result); err != nil {
+				return err
+			}
+			if err := payloadError(result); err != nil {
+				return err
+			}
+			return writeResult(out, result, output.JSON(ctx))
+		}
 		return workflowCommand(ctx, args[1:], settings, out)
 	case "info":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
@@ -41,185 +85,29 @@ func commandWithInput(ctx context.Context, args []string, settings map[string]st
 		return output.Write(out, output.JSON(ctx), map[string]string{"url": settings["url"], "project": settings["project"], "issue_type": settings["issue_type"]})
 	case "requirement":
 		if len(args) == 1 || args[1] == "--help" || args[1] == "-h" {
-			_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones requirement list|approve|reconcile --iteration ID\n\nList or approve requirements, or reconcile completion with --requirement ID.")
+			_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones requirement list --iteration ID")
 			return err
 		}
-		if args[1] != "list" && args[1] != "approve" && args[1] != "reconcile" {
-			return fmt.Errorf("unknown requirement command %q", args[1])
+		if args[1] != "list" {
+			return errors.New("use task transition and task cascade to manage requirements")
 		}
 		fs := flag.NewFlagSet("requirement list", flag.ContinueOnError)
 		fs.SetOutput(out)
-		iteration := fs.String("iteration", "", "ONES iteration ID (required)")
-		requirement := fs.String("requirement", "", "requirement ID (required for reconcile)")
+		iteration := fs.String("iteration", "", "ONES iteration ID")
 		if err := fs.Parse(args[2:]); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				return nil
-			}
 			return err
 		}
 		if fs.NArg() != 0 || strings.TrimSpace(*iteration) == "" {
 			return errors.New("requirement list requires --iteration ID")
 		}
-		if args[1] == "reconcile" && strings.TrimSpace(*requirement) == "" {
-			return core.NotApplied(errors.New("requirement reconcile requires --requirement ID"))
-		}
-		if args[1] != "reconcile" && *requirement != "" {
-			return core.NotApplied(errors.New("--requirement is only supported by reconcile"))
-		}
-		workflow, err := ParseWorkflowConfig(settings["workflow_config"])
-		if err != nil {
-			return err
-		}
-		p := Provider{Client: client, ProjectID: settings["project"], IssueTypeID: settings["issue_type"], Workflow: workflow}
-		if raw := settings["status_map"]; raw != "" {
-			if err := json.Unmarshal([]byte(raw), &p.StatusMap); err != nil {
-				return core.NotApplied(err)
-			}
-		}
+		p := Provider{Client: client, ProjectID: settings["project"], IssueTypeID: settings["issue_type"]}
 		requirements, err := p.ListRequirements(ctx, core.ProviderIteration{ID: *iteration})
 		if err != nil {
 			return err
 		}
-		if args[1] == "list" {
-			return output.Write(out, output.JSON(ctx), requirements)
-		}
-		if args[1] == "reconcile" {
-			found := false
-			for _, req := range requirements {
-				if req.ID == *requirement {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return core.NotApplied(fmt.Errorf("requirement %q not found in ONES iteration %q", *requirement, *iteration))
-			}
-			if err := p.completeRequirementIfReady(ctx, *requirement, ""); err != nil {
-				return fmt.Errorf("reconcile requirement %q: %w", *requirement, err)
-			}
-			var d detailResult
-			if err := p.Client.Call(ctx, "get_issue_details", map[string]any{"issueID": *requirement}, &d); err != nil {
-				return err
-			}
-			if err := check(d.Result, d.Message); err != nil {
-				return err
-			}
-			return output.Write(out, output.JSON(ctx), map[string]string{"requirement": *requirement, "status": d.Data.Status.Name})
-		}
-		type result struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-			Error  string `json:"error,omitempty"`
-		}
-		results := make([]result, 0, len(requirements))
-		failed := 0
-		for _, req := range requirements {
-			if err := p.transitionRequirement(ctx, req.ID, p.workflowName("approved")); err != nil {
-				failed++
-				results = append(results, result{ID: req.ID, Status: "failed", Error: err.Error()})
-			} else {
-				results = append(results, result{ID: req.ID, Status: "approved"})
-			}
-		}
-		if err := output.Write(out, output.JSON(ctx), results); err != nil {
-			return err
-		}
-		if failed > 0 {
-			return fmt.Errorf("%d of %d requirements failed; review results and reconcile before retrying", failed, len(results))
-		}
-		return nil
+		return output.Write(out, output.JSON(ctx), requirements)
 	case "task":
-		if len(args) == 1 || args[1] == "--help" || args[1] == "-h" {
-			_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones task create --iteration ID --requirement ID --title TEXT [--description TEXT | --description-file FILE]")
-			return core.NotApplied(err)
-		}
-		if args[1] != "create" {
-			return fmt.Errorf("unknown ONES task command %q", args[1])
-		}
-		fs := flag.NewFlagSet("task create", flag.ContinueOnError)
-		fs.SetOutput(out)
-		iteration := fs.String("iteration", "", "ONES iteration ID (required)")
-		requirement := fs.String("requirement", "", "parent ONES requirement ID (required)")
-		title := fs.String("title", "", "task title (required)")
-		description := fs.String("description", "", "task description text")
-		descriptionFile := fs.String("description-file", "", "description file, or - for stdin")
-		if err := fs.Parse(args[2:]); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				return nil
-			}
-			return core.NotApplied(err)
-		}
-		if fs.NArg() != 0 || strings.TrimSpace(*iteration) == "" || strings.TrimSpace(*requirement) == "" || strings.TrimSpace(*title) == "" {
-			return core.NotApplied(errors.New("task create requires --iteration, --requirement and --title"))
-		}
-		descriptionSet, fileSet := false, false
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "description" {
-				descriptionSet = true
-			}
-			if f.Name == "description-file" {
-				fileSet = true
-			}
-		})
-		if descriptionSet && fileSet {
-			return core.NotApplied(errors.New("--description and --description-file cannot be used together"))
-		}
-		if fileSet {
-			if *descriptionFile == "" {
-				return core.NotApplied(errors.New("--description-file requires a path or -"))
-			}
-			var data []byte
-			var err error
-			if *descriptionFile == "-" {
-				data, err = io.ReadAll(in)
-			} else {
-				data, err = os.ReadFile(*descriptionFile)
-			}
-			if err != nil {
-				return core.NotApplied(err)
-			}
-			*description = string(data)
-		}
-		var statusMap map[string]string
-		if raw := settings["status_map"]; raw != "" {
-			if err := json.Unmarshal([]byte(raw), &statusMap); err != nil {
-				return core.NotApplied(err)
-			}
-		}
-		workflow, err := ParseWorkflowConfig(settings["workflow_config"])
-		if err != nil {
-			return core.NotApplied(err)
-		}
-		p := Provider{Client: client, ProjectID: settings["project"], IssueTypeID: settings["issue_type"], StatusMap: statusMap, Workflow: workflow}
-		if err := p.ValidateTaskType(ctx); err != nil {
-			return core.NotApplied(err)
-		}
-		reqs, err := p.ListRequirements(ctx, core.ProviderIteration{ID: *iteration})
-		if err != nil {
-			return core.NotApplied(err)
-		}
-		found := false
-		for _, r := range reqs {
-			if r.ID == *requirement {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return core.NotApplied(fmt.Errorf("requirement %q not found in ONES iteration %q", *requirement, *iteration))
-		}
-		// 在创建子任务前发现项目缺少目标状态，避免制造可预见的部分成功。
-		if _, err := p.requirementStatusID(ctx, p.workflowName("design")); err != nil {
-			return core.NotApplied(err)
-		}
-		task, err := p.CreateInIteration(ctx, core.Task{Title: *title, Description: *description, ParentID: *requirement}, core.ProviderIteration{ID: *iteration})
-		if err != nil {
-			return err
-		}
-		if err := p.transitionRequirement(ctx, *requirement, p.workflowName("design")); err != nil {
-			return fmt.Errorf("ONES task %q created, but requirement %q status update failed; reconcile before retrying: %w", task.ID, *requirement, err)
-		}
-		return output.Write(out, output.JSON(ctx), task)
+		return errors.New("use task create to create requirements and subtasks")
 	case "status":
 		if len(args) == 1 || (len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
 			_, err := fmt.Fprintln(out, "Usage: mpcm provider task ones status list|mappings\n  list      List ONES project status IDs and names\n  mappings  Show configured ID-to-unified-status mappings")
