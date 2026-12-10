@@ -13,7 +13,7 @@ Git Provider 将任务和迭代协调记录存入共享仓库的专用 refs，�
 
 ## File Storage
 
-未显式配置时，CLI 使用当前目录的 `.mpcm/`。可以用以下命令自定义存储目录并查看当前选择。
+未显式配置时，CLI 使用当前目录的 `.mpcm-local/`。可以用以下命令自定义存储目录并查看当前选择。
 
 ```sh
 mpcm provider storage connect file --path /absolute/path/to/storage

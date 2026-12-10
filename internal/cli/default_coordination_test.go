@@ -37,11 +37,17 @@ func TestDefaultProviders(t *testing.T) {
 	if got := run("provider", "task", "info"); !strings.Contains(got, taskPath) {
 		t.Fatal(got)
 	}
+	if got := run("provider", "storage", "info"); !strings.Contains(got, ".mpcm-local") {
+		t.Fatal(got)
+	}
+	if got := run("provider", "storage", "--help"); !strings.Contains(got, ".mpcm-local") {
+		t.Fatal(got)
+	}
 	var info map[string]string
 	if err := json.Unmarshal([]byte(run("provider", "task", "info", "--formt-json")), &info); err != nil || info["path"] != taskPath {
 		t.Fatalf("unexpected default task info: %v, %v", info, err)
 	}
-	if err := json.Unmarshal([]byte(run("provider", "storage", "info", "--formt-json")), &info); err != nil || info["path"] != ".mpcm" {
+	if err := json.Unmarshal([]byte(run("provider", "storage", "info", "--formt-json")), &info); err != nil || info["path"] != ".mpcm-local" {
 		t.Fatalf("unexpected default storage info: %v, %v", info, err)
 	}
 	if got := run("provider", "task", "check"); !strings.Contains(got, "provider: yaml") {
@@ -56,8 +62,8 @@ func TestDefaultProviders(t *testing.T) {
 	run("iteration", "create", "i", "--name", "Iteration")
 	run("iteration", "current", "i")
 	run("task", "create", "--title", "Default YAML task")
-	for _, name := range []string{"tasks.yaml", "iterations.yaml", "iteration-tasks.yaml"} {
-		if _, err := os.Stat(filepath.Join(dataDir, name)); err != nil {
+	for _, name := range []string{"iterations.yaml", "iteration-tasks.yaml"} {
+		if _, err := os.Stat(filepath.Join(repo, ".mpcm-local", name)); err != nil {
 			t.Fatalf("missing project data %s: %v", name, err)
 		}
 		if _, err := os.Stat(filepath.Join(filepath.Dir(configPath), name)); !os.IsNotExist(err) {
@@ -66,6 +72,9 @@ func TestDefaultProviders(t *testing.T) {
 	}
 	if got := run("task", "list"); !strings.Contains(got, "Default YAML task") {
 		t.Fatal(got)
+	}
+	if _, err := os.Stat(taskPath); err != nil {
+		t.Fatalf("missing default task file: %v", err)
 	}
 	run("iteration", "bind", "i", "--provider-iteration", "remote")
 	if got := run("provider", "coordination", "info"); !strings.Contains(got, filepath.Join(repo, ".git")) {
@@ -97,7 +106,7 @@ func TestDefaultProviders(t *testing.T) {
 		t.Fatal(got)
 	}
 	run("provider", "coordination", "connect", "git", "--formt-json")
-	status, err := exec.Command("git", "status", "--porcelain", "--", ".", ":(exclude).mpcm").Output()
+	status, err := exec.Command("git", "status", "--porcelain", "--", ".", ":(exclude).mpcm", ":(exclude).mpcm-local").Output()
 	if err != nil || len(status) != 0 {
 		t.Fatalf("unexpected worktree status: %q %v", status, err)
 	}

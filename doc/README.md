@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | Task | [YAML](providers/yaml.md)、[ONES](providers/ones.md)、[Jira Cloud](providers/jira.md) | 默认使用 YAML，任务文件位于当前目录的 `.mpcm/tasks.yaml` |
 | Coordination | [Git](providers/git-and-file.md#git-coordination) | 从当前目录发现 Git 仓库。发现失败时，依赖协调的操作须先连接有效仓库 |
-| Storage | [File](providers/git-and-file.md#file-storage) | 使用当前目录的 `.mpcm/` |
+| Storage | [File](providers/git-and-file.md#file-storage) | 使用当前目录的 `.mpcm-local/` |
 
 ## Provider 特殊能力
 

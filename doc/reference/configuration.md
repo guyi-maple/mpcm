@@ -13,7 +13,7 @@ CLI 直接读写当前目录的 `.mpcm/providers.yaml`，也可通过 `MPCM_CONF
 | Provider 选择和当前迭代 | Provider 配置文件 |
 | YAML 任务 | 当前目录的 `.mpcm/tasks.yaml`，或 `provider task connect yaml --path` 指定的文件 |
 | Git 协调记录 | 选定 Git 仓库中的专用 refs |
-| 迭代、任务快照与成员、绑定、设计、引用、归档 | 当前目录的 `.mpcm/`，或 `provider storage connect file --path` 指定的目录。任务快照与成员保存在 `iteration-tasks.yaml` |
+| 迭代、任务快照与成员、绑定、设计、引用、归档 | 当前目录的 `.mpcm-local/`，或 `provider storage connect file --path` 指定的目录。任务快照与成员保存在 `iteration-tasks.yaml` |
 | ONES / Jira Cloud 远端工作项 | 对应远端系统；本地 Storage 另存迭代任务快照 |
 | ONES / Jira API Token | 使用者提供的受限权限文件；配置仅保存路径 |
 
@@ -39,3 +39,5 @@ Token 文件必须为普通文件且权限仅允许所有者访问。租约凭�
 详细参数见[接入 ONES](../guides/ones-setup.md)。
 
 Jira 使用 `workflow set-status --state doing|done --id STATUS_ID` 配置目标状态，详见 [Jira Cloud](../providers/jira.md)。
+
+默认存储目录从 `.mpcm/` 改为 `.mpcm-local/` 后，已有数据不会自动迁移。需要保留旧数据时，可将旧目录中的存储文件迁移至新目录，或显式连接旧目录；不要移动 `providers.yaml` 和 `tasks.yaml`。

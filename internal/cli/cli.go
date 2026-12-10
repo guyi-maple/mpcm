@@ -142,7 +142,7 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 					fmt.Fprintln(out, "Commands: info; check (self-check); provider-specific commands. Run mpcm provider task NAME --help.")
 				} else {
 					if kind == "storage" {
-						fmt.Fprintln(out, "Default: file, using .mpcm/ in the current directory.")
+						fmt.Fprintln(out, "Default: file, using .mpcm-local/ in the current directory.")
 					}
 					fmt.Fprintln(out, "Commands: info")
 				}

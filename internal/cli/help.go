@@ -237,7 +237,7 @@ Options:
   -h, --help      Show this help
 
 A missing directory can be created when data is stored. With no storage
-provider configured, File uses .mpcm/ in the current directory. The CLI saves
+provider configured, File uses .mpcm-local/ in the current directory. The CLI saves
 the selected absolute path in .mpcm/providers.yaml, or the file specified by
 MPCM_CONFIG.
 Connecting a new directory keeps the other provider connections and leaves

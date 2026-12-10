@@ -12,7 +12,7 @@ git init -q
 mpcm provider task check
 ```
 
-本例通过 `MPCM_CONFIG` 将连接配置放在 `config/`。默认任务文件仍是 `.mpcm/tasks.yaml`，设计和迭代数据保存在 `.mpcm/`。CLI 使用刚初始化的 Git 仓库协调写入。接下来的命令请在同一目录和 Shell 中运行。[Provider 默认行为](../README.md#支持的-provider-与默认行为)
+本例通过 `MPCM_CONFIG` 将连接配置放在 `config/`。默认任务文件仍是 `.mpcm/tasks.yaml`，设计和迭代数据保存在 `.mpcm-local/`。CLI 使用刚初始化的 Git 仓库协调写入。接下来的命令请在同一目录和 Shell 中运行。[Provider 默认行为](../README.md#支持的-provider-与默认行为)
 
 ## 2. 创建迭代和设计
 

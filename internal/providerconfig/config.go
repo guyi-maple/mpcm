@@ -20,6 +20,9 @@ import (
 // 默认数据路径以工作目录为基准，与 CLI 配置文件的位置无关。
 const defaultDataDir = ".mpcm"
 
+// 文件存储的数据与 CLI 配置及默认任务文件分开保存。
+const defaultStorageDir = ".mpcm-local"
+
 func saveSelection(kind, name string, settings map[string]string) error {
 	if kind != "task" && kind != "coordination" && kind != "storage" {
 		return errors.New("invalid provider type")
@@ -54,7 +57,7 @@ func (c Config) Resolve(s core.Service) (core.Service, error) {
 		}
 		s.Storage = filestorage.Provider{Dir: settingPath(c.Storage)}
 	} else if s.Storage == nil {
-		s.Storage = filestorage.Provider{Dir: defaultDataDir}
+		s.Storage = filestorage.Provider{Dir: defaultStorageDir}
 	}
 	if c.Task.Name != "" || s.Tasks == nil {
 		task, err := c.taskSelection()
@@ -178,7 +181,7 @@ func command(ctx context.Context, kind, expected string, args []string, in io.Re
 	case "storage":
 		selection = cfg.Storage
 		if selection.Name == "" {
-			selection = Selection{Name: "file", Settings: map[string]string{"path": defaultDataDir}}
+			selection = Selection{Name: "file", Settings: map[string]string{"path": defaultStorageDir}}
 		}
 	default:
 		return fmt.Errorf("unknown provider type %q", kind)

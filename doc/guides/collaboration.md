@@ -2,7 +2,7 @@
 
 ## 单机
 
-本地 YAML、文件存储和 Git 协调适合个人试用。配置默认位于执行目录的 `.mpcm/providers.yaml`；默认任务文件是执行目录的 `.mpcm/tasks.yaml`，默认迭代数据同样保存在 `.mpcm/`。在同一目录启动 CLI 可以复用默认数据路径。跨目录使用同一份任务和迭代数据时，通过各 Provider 的连接参数显式指向共享位置。
+本地 YAML、文件存储和 Git 协调适合个人试用。配置默认位于执行目录的 `.mpcm/providers.yaml`；默认任务文件是执行目录的 `.mpcm/tasks.yaml`，默认迭代数据保存在 `.mpcm-local/`。在同一目录启动 CLI 可以复用默认数据路径。跨目录使用同一份任务和迭代数据时，通过各 Provider 的连接参数显式指向共享位置。
 
 ```sh
 mpcm provider task connect yaml --path /absolute/path/tasks.yaml
@@ -10,7 +10,7 @@ mpcm provider coordination connect git --path /absolute/path/repository
 mpcm provider storage connect file --path /absolute/path/storage
 ```
 
-如果未显式配置 Git Coordination，CLI 会尝试使用当前 Git 仓库；未配置文件 Storage 时，默认使用当前目录的 `.mpcm/`。
+如果未显式配置 Git Coordination，CLI 会尝试使用当前 Git 仓库；未配置文件 Storage 时，默认使用当前目录的 `.mpcm-local/`。
 
 ## 多机或多 Agent
 

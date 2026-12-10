@@ -66,7 +66,7 @@ flowchart LR
 | 任务 | [ONES](doc/providers/ones.md) | 通过 ONES MCP 同步迭代中的需求和子任务，支持创建任务及配置工作流和状态映射 |
 | 任务 | [Jira Cloud](doc/providers/jira.md) | 绑定 Scrum sprint，同步 Story、Task 和子任务，支持创建任务与配置状态流转 |
 | 协调 | [Git](doc/providers/git-and-file.md#git-coordination) | 默认发现当前 Git 仓库，通过专用 refs 管理租约和写入协调。访问同一实际仓库的执行者可以共享协调状态 |
-| 存储 | [File](doc/providers/git-and-file.md#file-storage) | 默认使用当前目录的 `.mpcm/`。保存迭代、任务快照、设计、章节引用和归档状态 |
+| 存储 | [File](doc/providers/git-and-file.md#file-storage) | 默认使用当前目录的 `.mpcm-local/`。保存迭代、任务快照、设计、章节引用和归档状态 |
 
 在 Git 仓库中可直接使用默认的 YAML、Git 和 File 组合。[配置与数据位置](doc/reference/configuration.md)
 
