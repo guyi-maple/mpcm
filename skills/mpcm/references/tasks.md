@@ -29,6 +29,6 @@
 
 `task refs ID --version VERSION --credential CREDENTIAL --fence FENCE --ref SECTION` 整体替换章节引用；`--ref` 可重复，不提供则清空。版本来自最新任务，凭证和 fence 来自有效租约。
 
-完成任务后 CLI 会检查直接子任务并尝试逐级完成上级；上推失败不代表原任务未完成。核对后可用 `task cascade ID --actor OWNER` 重试。ONES 有多个候选流转时需要选择 `--ones-workflow`，上级可用 `--parent-ones-workflow`。冲突、结果未知或返回 recovery 凭证时，参见 [归档与恢复](recovery.md)。
+完成任务后 CLI 会检查直接子任务并尝试逐级完成上级。上推失败时，核对原任务及上级状态后用 `task cascade ID --actor OWNER` 重试。ONES 有多个候选流转时，在本地 Provider 配置中[选择工作流](ones.md)。冲突、结果未知或返回 recovery 凭证时，参见 [归档与恢复](recovery.md)。
 
 Jira 流转有多个同类目标状态时，用 `provider task jira workflow transitions --task ID` 查询状态 ID，并用 `provider task jira workflow set-status --state doing --id ID` 配置。请依据项目工作流选择，不要猜测。

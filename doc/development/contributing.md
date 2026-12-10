@@ -10,7 +10,7 @@ go vet ./...
 go build ./cmd/mpcm
 ```
 
-Go 版本以 `go.mod` 为准。提交前检查 `git diff` 和 `git status`，不要提交 Token、本地 Provider 配置、租约凭证或 IDE 文件。贡献时沿用仓库的 [`AGENT.md`](../../AGENT.md) 规范：业务逻辑注释、命令帮助、补全、文本与 JSON 输出及测试应同步维护。
+Go 版本以 `go.mod` 为准。提交前检查 `git diff` 和 `git status`，不要提交 Token、本地 Provider 配置、租约凭证或 IDE 文件。按照仓库的 [`AGENTS.md`](../../AGENTS.md) 要求，同步维护业务逻辑注释、命令帮助、补全、文本与 JSON 输出及测试。
 
 ## 结构
 

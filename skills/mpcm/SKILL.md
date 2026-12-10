@@ -14,6 +14,6 @@ MPCM 连接迭代、设计、任务和协作后端。先识别用户要完成的
 - **ONES 项目和状态映射**：[ONES](references/ones.md)。
 - **归档、部分失败或中断后的锁和租约恢复**：[归档与恢复](references/recovery.md)。
 
-以下参考中的命令片段均以 `mpcm` 开头执行。`mpcm version` 查看版本；`mpcm completion bash|zsh|fish|powershell` 生成 Shell 补全脚本。
+参考文档中的命令片段均以 `mpcm` 开头执行。
 
-先用 `mpcm --help` 和相关子命令的 `--help` 查询当前版本的完整参数；检查 Provider 与当前迭代。结构化输出显式使用拼写为 `--formt-json` 的选项。`task create` 的 `--description-file`、ONES 专属任务创建的同名参数以及 `design put` 的文件参数支持 `-` 表示标准输入；一次 `design put` 只能有一个文件参数使用标准输入。检查退出码、stderr 和 stdout：失败可能已有部分写入或返回恢复凭证。结果未知时先查询实际状态，避免盲目重复创建或流转；安全保管租约凭证，不提交到版本库。
+先用 `--help` 和相关子命令的 `--help` 查询当前版本的完整参数，再检查 Provider 与当前迭代。结构化输出显式使用拼写为 `--formt-json` 的选项。`task create` 的 `--description-file` 和 `design put` 的文件参数支持 `-` 表示标准输入；一次 `design put` 只能有一个文件参数使用标准输入。检查退出码、stderr 和 stdout。失败可能已有部分写入或返回恢复凭证。结果未知时先查询实际状态，避免盲目重复创建或流转。安全保管租约凭证，不提交到版本库。

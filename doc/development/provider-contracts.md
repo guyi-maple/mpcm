@@ -19,4 +19,31 @@
 
 基础存储提供设计与引用；迭代、任务快照及成员、绑定、归档和阶段等由扩展接口提供。状态写入在 Provider 成功后保存本地；本地保存失败时保留恢复状态。迭代归档是可恢复的多阶段流程；保存快照与阶段推进应保持其幂等语义。任务引用按 Provider 命名空间隔离。
 
-新增 CLI 或 Provider 命令还须维护帮助、补全、终端文本与 `--formt-json` 输出，并测试实际行为。更多约束见仓库根目录 [`AGENT.md`](../../AGENT.md)。
+## Code Standards Provider 和 Code Standards Scan Provider
+
+扫描契约位于 `internal/core/code_standards.go`。规范文档使用 `schema_version: 1`，按语言标识组织规则。首批语言标识是 `typescript` 和 `java`。每条规则包含 `id`、`kind`、`severity` 和可选的 `params`。同一语言的 ID 必须唯一，严重级别为 `warning` 或 `error`。参数保留字符串、布尔和数值类型，也可以使用由这些标量组成的列表。
+
+CSP 验证通用结构并按语言提供规则。缺少对应语言时返回 `ErrNoCodeRules`，供调用方区分缺少规范和加载失败。显式空列表是有效的规则集。CSSP 声明完整文件名或后缀及其语言，负责校验规则语义、转换配置和执行扫描。成功结果含零条或多条违规，每条报告文件路径、从 1 开始的行列、规则 ID、级别和描述。规则转换失败与执行失败分别用 `ErrCodeRuleConversion` 和 `ErrCodeScanExecution` 标记。
+
+本地 YAML CSP 位于 `internal/yamlstandards`。`Open(path)` 加载并验证一个 YAML 文档，拒绝未知字段、多文档和重复规则 ID。调用方可复用返回的 Provider，使同一次扫描按语言读取同一份快照。重新打开文件可读取更新。读文件或校验失败会在打开时返回，缺少某个语言则在查询时返回 `ErrNoCodeRules`。下面演示一份包含两个语言的规则文件。
+
+```yaml
+schema_version: 1
+languages:
+  typescript:
+    rules:
+      - id: restricted-imports
+        kind: forbidden-imports
+        severity: warning
+        params:
+          paths: ["example-module"]
+  java:
+    rules:
+      - id: java-no-star-imports
+        kind: forbidden-star-imports
+        severity: error
+```
+
+CSSP 适配现有开源扫描工具，由工具解析源码并执行检查。首批设计使用 ESLint 与 typescript-eslint 扫描 TypeScript，使用 Checkstyle 扫描 Java。适配器显式映射支持的规则，调用本地工具并解析结构化报告。无法转换的规则或参数应报错。适配器根据工具状态和报告区分违规与执行失败，保留 MPCM 规则 ID，扫描时保持源码内容不变。
+
+新增 CLI 或 Provider 命令还须维护帮助、补全、终端文本与 `--formt-json` 输出，并测试实际行为。更多约束见仓库根目录 [`AGENTS.md`](../../AGENTS.md)。
