@@ -46,4 +46,15 @@ languages:
 
 CSSP 适配现有开源扫描工具，由工具解析源码并执行检查。首批设计使用 ESLint 与 typescript-eslint 扫描 TypeScript，使用 Checkstyle 扫描 Java。适配器显式映射支持的规则，调用本地工具并解析结构化报告。无法转换的规则或参数应报错。适配器根据工具状态和报告区分违规与执行失败，保留 MPCM 规则 ID，扫描时保持源码内容不变。
 
+### TypeScript CSSP
+
+`internal/eslintscan` 支持 `.ts` 和 `.tsx`。它从 `ToolDir` 解析已安装的 ESLint 9、typescript-eslint 8 和 TypeScript 5，通过 `NodePath` 运行 Node.js，省略时从 PATH 查找。扫描使用 CSP 提供的规则，可独立于目标项目的 ESLint 配置和 TypeScript 类型检查运行。它只读取源文件，扫描期间也不安装依赖。
+
+| 规则类型 | 参数 | ESLint 规则 |
+| --- | --- | --- |
+| `forbidden-explicit-any` | 无 | `@typescript-eslint/no-explicit-any` |
+| `forbidden-imports` | `paths`，非空模块路径列表，匹配静态导入和再导出 | `@typescript-eslint/no-restricted-imports` |
+
+同一规则集中的每条规则必须能唯一映射回 MPCM 规则 ID。两个中间规则映射到同一个 ESLint 规则时，会报告配置转换失败。将 `MPCM_ESLINT_TEST_DIR` 指向安装好工具的目录后，可用 `go test ./internal/eslintscan` 运行真实工具的集成测试。
+
 新增 CLI 或 Provider 命令还须维护帮助、补全、终端文本与 `--formt-json` 输出，并测试实际行为。更多约束见仓库根目录 [`AGENTS.md`](../../AGENTS.md)。
