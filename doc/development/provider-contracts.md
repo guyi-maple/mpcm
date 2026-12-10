@@ -57,4 +57,15 @@ CSSP 适配现有开源扫描工具，由工具解析源码并执行检查。首
 
 同一规则集中的每条规则必须能唯一映射回 MPCM 规则 ID。两个中间规则映射到同一个 ESLint 规则时，会报告配置转换失败。将 `MPCM_ESLINT_TEST_DIR` 指向安装好工具的目录后，可用 `go test ./internal/eslintscan` 运行真实工具的集成测试。
 
+### Java CSSP
+
+`internal/checkstylescan` 支持 `.java`。调用者通过 `JarPath` 指定本地 Checkstyle 独立发行 JAR，通过 `JavaPath` 指定兼容的 Java 运行时，省略时从 PATH 查找。适配器生成临时 XML 配置，扫描后清理配置，并根据 XML 报告和退出码区分违规与工具失败。
+
+| 规则类型 | 参数 | Checkstyle 检查 |
+| --- | --- | --- |
+| `forbidden-star-imports` | 无 | `AvoidStarImport` |
+| `max-line-length` | `max`，正整数，覆盖所有行 | `LineLength` |
+
+Checkstyle 只报告行号时，适配器把列位置设为 1。将 `MPCM_CHECKSTYLE_TEST_JAR` 指向独立发行 JAR 后，可用 `go test ./internal/checkstylescan` 运行真实工具的集成测试。
+
 新增 CLI 或 Provider 命令还须维护帮助、补全、终端文本与 `--formt-json` 输出，并测试实际行为。更多约束见仓库根目录 [`AGENTS.md`](../../AGENTS.md)。
