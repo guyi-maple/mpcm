@@ -1,6 +1,6 @@
 # YAML Task Provider
 
-YAML Provider 将任务保存在指定文件中，适合本地和受控共享文件场景。它是默认的 Task Provider，使用 Provider 配置文件旁的 `tasks.yaml`。配置文件位于默认位置时，任务文件为 `.mpcm/tasks.yaml`。
+YAML Provider 将任务保存在指定文件中，适合本地和受控共享文件场景。它是默认的 Task Provider，默认任务文件位于当前目录的 `.mpcm/tasks.yaml`。
 
 ## 查看与更改任务文件
 

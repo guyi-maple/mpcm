@@ -16,7 +16,7 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `provider task connect yaml\|ones\|jira` | 指定 YAML 任务文件或连接远端 Provider。默认使用配置文件旁的 `tasks.yaml` |
+| `provider task connect yaml\|ones\|jira` | 指定 YAML 任务文件或连接远端 Provider。默认使用当前目录的 `.mpcm/tasks.yaml` |
 | `provider task info` / `provider task check` | 查看连接 / 通用只读自检；ONES 指定需求检查使用 `provider task ones check --requirement ID` |
 | `provider coordination connect git` / `info` | 配置 / 查看 Git 协调 |
 | `provider storage connect file` / `info` | 配置 / 查看文件存储 |

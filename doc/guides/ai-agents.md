@@ -2,6 +2,12 @@
 
 MPCM 提供结构化上下文和受协调的任务写入，本身不调用模型。仓库提供 [`skills/mpcm/SKILL.md`](../../skills/mpcm/SKILL.md)，包含从设计拆分任务、从任务整理设计、领取和完成任务的操作指导。发布包安装脚本会将该 skill 安装到 `~/.agents/skills/mpcm`；其他 Agent 运行环境请按照其技能加载约定配置。
 
+## 用自然语言发起任务
+
+可以直接使用 [README 中的四句示例](../../README.md#在-agent-中使用)。Agent 优先使用指定或已配置的迭代，通过 CLI 查找任务 ID。按名称领取时优先匹配完整标题，多个匹配时请用户选择。未指定任务时，Agent 从可领取的待办中选一项，并在取得租约后开始开发。
+
+从设计规划并同步到 MPCM，会将计划中缺少的任务写入当前 Task Provider。读取任务列表并同步时，已绑定的 ONES 或 Jira Cloud 迭代会先刷新本地快照，再展示列表。默认 YAML 模式直接读取本地任务。
+
 ## 推荐执行循环
 
 1. 运行 `mpcm provider task check`，确认 Provider 和未验证项；选择本地迭代。

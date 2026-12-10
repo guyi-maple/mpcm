@@ -198,9 +198,9 @@ Options:
   -h, --help       Show this help
 
 Use this command to select a task file explicitly. With no task provider
-configured, YAML uses tasks.yaml next to the provider configuration
-(.mpcm/providers.yaml unless MPCM_CONFIG is set). This command saves the
-selected absolute path. The task file is created when the first task is created.
+configured, YAML uses .mpcm/tasks.yaml in the current directory. The CLI
+saves the selected absolute path in its configuration file. The task file is
+created when the first task is created.
 
 Examples:
   mpcm provider task connect yaml --path /path/to/tasks.yaml
@@ -236,8 +236,12 @@ Options:
       --formt-json Output JSON; --path is required
   -h, --help      Show this help
 
-A missing directory can be created when data is stored. The absolute path is
-saved to .mpcm/providers.yaml, or the file specified by MPCM_CONFIG.
+A missing directory can be created when data is stored. With no storage
+provider configured, File uses .mpcm/ in the current directory. The CLI saves
+the selected absolute path in .mpcm/providers.yaml, or the file specified by
+MPCM_CONFIG.
+Connecting a new directory keeps the other provider connections and leaves
+existing project data in its original directory.
 
 Examples:
   mpcm provider storage connect file --path /path/to/storage

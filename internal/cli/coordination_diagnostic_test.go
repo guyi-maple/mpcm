@@ -33,7 +33,7 @@ func TestBindExplainsMissingCoordinationAndSucceedsAfterConnect(t *testing.T) {
 	if !strings.Contains(msg, "coordination provider") || !strings.Contains(msg, "provider coordination connect git --path") {
 		t.Fatal(msg)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "iteration-bindings.yaml")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, ".mpcm", "iteration-bindings.yaml")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected binding write: %v", err)
 	}
 	repo := filepath.Join(dir, "coord.git")

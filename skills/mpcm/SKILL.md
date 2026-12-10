@@ -1,16 +1,18 @@
 ---
 name: mpcm
-description: 使用 MPCM CLI 管理项目迭代、设计、任务、协作租约和归档，或接入 ONES 需求与工作流。
+description: 用户要求用 MPCM 从设计文档规划并写入任务、读取并同步任务列表、领取待办或按名称领取任务进行开发时使用。也支持管理迭代、设计、租约、归档及 ONES 和 Jira Cloud 工作流。
 ---
 
 # MPCM
 
-MPCM 连接迭代、设计、任务和协作后端；CLI 不调用模型。根据用户目标读取对应参考，不必预先读取全部文件：
+MPCM 连接迭代、设计、任务和协作后端。先识别用户要完成的操作，再读取对应参考。
 
-- 配置或诊断 Provider、选择和绑定迭代、读取或保存设计：[迭代与配置](references/iterations.md)。
-- 从设计拆分任务、从任务整理设计、创建和执行任务、管理层级与租约：[任务工作流](references/tasks.md)。
-- ONES 项目、需求、子任务、状态映射及工作流：[ONES](references/ones.md)。
-- 归档、部分失败或中断后的锁和租约恢复：[归档与恢复](references/recovery.md)。
+- **从设计文档规划任务并同步到 MPCM**：读取指定文档，拆出可独立验收的任务并写入当前迭代。[任务工作流](references/tasks.md#从设计文档规划并写入任务)
+- **读取任务列表并同步**：在已绑定的 ONES 或 Jira Cloud 迭代中先同步再读取；YAML 直接读取本地列表。[同步与查找任务](references/tasks.md#同步与查找任务)
+- **领取任务并开发**：从当前迭代选一项可执行待办；用户给出任务名称时，按名称查找后领取。使用查询返回的 ID 执行租约和状态流转。[选择和执行任务](references/tasks.md#选择和执行任务)
+- **配置 Provider、定位迭代和读写设计**：[迭代与配置](references/iterations.md)。
+- **ONES 项目和状态映射**：[ONES](references/ones.md)。
+- **归档、部分失败或中断后的锁和租约恢复**：[归档与恢复](references/recovery.md)。
 
 以下参考中的命令片段均以 `mpcm` 开头执行。`mpcm version` 查看版本；`mpcm completion bash|zsh|fish|powershell` 生成 Shell 补全脚本。
 

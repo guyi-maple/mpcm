@@ -15,6 +15,8 @@ mpcm version
 
 确保 `~/.local/bin` 在 `PATH` 中。发布包目前提供 Linux 和 macOS 的 amd64、arm64 版本。
 
+GitHub Actions 打包时会把触发发布的 Git tag 写入二进制。安装该发布包后，`mpcm version` 会显示完整标签，例如 `v0.1.2`。
+
 ## 从源码构建
 
 ```sh
@@ -25,7 +27,7 @@ go build -o mpcm ./cmd/mpcm
 ./mpcm version
 ```
 
-源码构建不会自动安装 skill；项目自带的 skill 位于 `skills/mpcm/`，可按所用 Agent 的技能目录要求安装。
+直接从源码构建时，`./mpcm version` 显示源码中的默认开发版本号。项目自带的 skill 位于 `skills/mpcm/`，可按所用 Agent 的技能目录要求安装。
 
 ## 卸载
 

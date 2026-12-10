@@ -1,4 +1,4 @@
-// Package providerconfig persists project-local provider selections.
+// Package providerconfig 管理项目的 Provider 配置，并组装配置所选的后端。
 package providerconfig
 
 import (
@@ -13,97 +13,37 @@ import (
 	"mpcm/internal/jiratask"
 	"mpcm/internal/onestask"
 	"mpcm/internal/yamltask"
-	"os"
 	"path/filepath"
 	"reflect"
-
-	"github.com/gofrs/flock"
-	"gopkg.in/yaml.v3"
 )
 
-type Selection struct {
-	Name     string            `yaml:"name"`
-	Path     string            `yaml:"path,omitempty"`
-	Settings map[string]string `yaml:"settings,omitempty"`
-}
-type Config struct {
-	CurrentIteration string    `yaml:"current_iteration,omitempty"`
-	Task             Selection `yaml:"task,omitempty"`
-	Coordination     Selection `yaml:"coordination,omitempty"`
-	Storage          Selection `yaml:"storage,omitempty"`
-}
+// 默认数据路径以工作目录为基准，与 CLI 配置文件的位置无关。
+const defaultDataDir = ".mpcm"
 
-func Path() string {
-	if p := os.Getenv("MPCM_CONFIG"); p != "" {
-		return p
-	}
-	return filepath.Join(".mpcm", "providers.yaml")
-}
-func Load() (Config, error) {
-	var cfg Config
-	b, err := os.ReadFile(Path())
-	if os.IsNotExist(err) {
-		return cfg, nil
-	}
-	if err != nil {
-		return cfg, err
-	}
-	if err = yaml.Unmarshal(b, &cfg); err != nil {
-		return cfg, fmt.Errorf("invalid provider config: %w", err)
-	}
-	return cfg, nil
-}
-func save(kind, name string, settings map[string]string) error {
+func saveSelection(kind, name string, settings map[string]string) error {
 	if kind != "task" && kind != "coordination" && kind != "storage" {
 		return errors.New("invalid provider type")
 	}
 	if name == "" || settings == nil {
 		return errors.New("provider name and path required")
 	}
-	var err error
-	file := Path()
-	if err = os.MkdirAll(filepath.Dir(file), 0700); err != nil {
-		return err
-	}
-	l := flock.New(file + ".lock")
-	if err = l.Lock(); err != nil {
-		return err
-	}
-	defer l.Unlock()
-	cfg, err := Load()
-	if err != nil {
-		return err
-	}
-	if kind == "task" && cfg.Task.Name == name {
-		if adapter, ok := taskCommandAdapters[name]; ok && adapter.mergeSettings != nil {
-			adapter.mergeSettings(cfg.Task.Settings, settings)
+	return updateConfig(func(cfg *Config) error {
+		selection := Selection{Name: name, Settings: settings}
+		switch kind {
+		case "task":
+			if cfg.Task.Name == name {
+				if adapter := taskCommandAdapters[name]; adapter.mergeSettings != nil {
+					adapter.mergeSettings(cfg.Task.Settings, settings)
+				}
+			}
+			cfg.Task = selection
+		case "coordination":
+			cfg.Coordination = selection
+		case "storage":
+			cfg.Storage = selection
 		}
-	}
-	v := Selection{Name: name, Settings: settings}
-	if kind == "task" {
-		cfg.Task = v
-	} else if kind == "coordination" {
-		cfg.Coordination = v
-	} else {
-		cfg.Storage = v
-	}
-	data, err := yaml.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(file), ".providers-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), file)
+		return nil
+	})
 }
 
 // Resolve assembles the common interfaces for configured implementations.
@@ -114,7 +54,7 @@ func (c Config) Resolve(s core.Service) (core.Service, error) {
 		}
 		s.Storage = filestorage.Provider{Dir: settingPath(c.Storage)}
 	} else if s.Storage == nil {
-		s.Storage = filestorage.Provider{Dir: filepath.Dir(Path())}
+		s.Storage = filestorage.Provider{Dir: defaultDataDir}
 	}
 	if c.Task.Name != "" || s.Tasks == nil {
 		task, err := c.taskSelection()
@@ -166,7 +106,7 @@ func (c Config) taskSelection() (Selection, error) {
 	if c.Task.Name != "" {
 		return c.Task, nil
 	}
-	path, err := filepath.Abs(filepath.Join(filepath.Dir(Path()), "tasks.yaml"))
+	path, err := filepath.Abs(filepath.Join(defaultDataDir, "tasks.yaml"))
 	if err != nil {
 		return Selection{}, err
 	}
@@ -202,7 +142,7 @@ func Connect(ctx context.Context, kind, name string, args []string, in io.Reader
 	if err != nil {
 		return err
 	}
-	return save(kind, name, settings)
+	return saveSelection(kind, name, settings)
 }
 
 // Command dispatches provider-specific commands to the currently connected provider.
@@ -238,7 +178,7 @@ func command(ctx context.Context, kind, expected string, args []string, in io.Re
 	case "storage":
 		selection = cfg.Storage
 		if selection.Name == "" {
-			selection = Selection{Name: "file", Settings: map[string]string{"path": filepath.Dir(Path())}}
+			selection = Selection{Name: "file", Settings: map[string]string{"path": defaultDataDir}}
 		}
 	default:
 		return fmt.Errorf("unknown provider type %q", kind)
@@ -280,73 +220,11 @@ func command(ctx context.Context, kind, expected string, args []string, in io.Re
 
 // 配置更新持锁并检查连接未变，避免覆盖并发切换的 Provider 或其他设置。
 func updateTaskSettings(original Selection, settings map[string]string) error {
-	path := Path()
-	lock := flock.New(path + ".lock")
-	if err := lock.Lock(); err != nil {
-		return err
-	}
-	defer lock.Unlock()
-	cfg, err := Load()
-	if err != nil {
-		return err
-	}
-	if !reflect.DeepEqual(cfg.Task, original) {
-		return errors.New("task provider configuration changed; retry workflow update")
-	}
-	cfg.Task.Settings = settings
-	b, err := yaml.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".providers-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
-}
-
-// SetCurrentIteration updates the selected iteration while preserving provider selections.
-func SetCurrentIteration(id string) error {
-	if id == "" {
-		return errors.New("iteration ID is required")
-	}
-	path := Path()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	lock := flock.New(path + ".lock")
-	if err := lock.Lock(); err != nil {
-		return err
-	}
-	defer lock.Unlock()
-	cfg, err := Load()
-	if err != nil {
-		return err
-	}
-	cfg.CurrentIteration = id
-	b, err := yaml.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".providers-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	return updateConfig(func(cfg *Config) error {
+		if !reflect.DeepEqual(cfg.Task, original) {
+			return errors.New("task provider configuration changed; retry workflow update")
+		}
+		cfg.Task.Settings = settings
+		return nil
+	})
 }

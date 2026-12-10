@@ -28,7 +28,7 @@ flowchart LR
 | Coordination Provider | 管理任务租约、迭代锁、写入预留和恢复 |
 | Storage Provider | 保存迭代、任务快照与成员、远端绑定、设计与章节引用、归档快照与阶段 |
 
-CLI 入口为 `cmd/mpcm`，Core 契约位于 `internal/core`，`internal/providerconfig` 根据项目配置组装 Provider。各实现位于 `internal/yamltask`、`internal/onestask`、`internal/jiratask`、`internal/gitcoordination` 和 `internal/filestorage`。参见[支持的 Provider 与默认行为](README.md#支持的-provider-与默认行为)和 [Provider 契约](development/provider-contracts.md)。
+CLI 入口为 `cmd/mpcm`，Core 契约位于 `internal/core`。`internal/providerconfig` 直接读写 CLI 的项目配置文件，并据此组装各 Provider。连接处理器负责验证参数并返回设置，配置由 CLI 统一加锁、原子写入。各实现位于 `internal/yamltask`、`internal/onestask`、`internal/jiratask`、`internal/gitcoordination` 和 `internal/filestorage`。参见[配置位置](reference/configuration.md)和 [Provider 契约](development/provider-contracts.md)。
 
 ## 数据流
 

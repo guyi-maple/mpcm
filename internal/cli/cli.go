@@ -20,7 +20,8 @@ import (
 	"mpcm/internal/providerconfig"
 )
 
-const Version = "0.2.0-dev"
+// 发布构建通过 Go 链接器注入 Git tag，源码构建使用此默认值。
+var Version = "0.2.0-dev"
 
 func Execute(args []string, out, errOut io.Writer) int {
 	return ExecuteWithService(args, os.Stdin, out, errOut, core.Service{})
@@ -137,9 +138,12 @@ func ExecuteWithService(args []string, in io.Reader, out, errOut io.Writer, s co
 			if len(args) == 0 || (len(args) == 1 && (args[0] == "--help" || args[0] == "-h")) {
 				fmt.Fprintf(out, "Usage: mpcm provider %s connect NAME [provider options]\nAvailable providers: %s\nProvider commands depend on the selected provider. Use connect NAME --help for options.\nOptions: --formt-json outputs JSON instead of terminal text.\n", kind, strings.Join(providerNames(kind), ", "))
 				if kind == "task" {
-					fmt.Fprintln(out, "Default: yaml, using tasks.yaml next to the provider configuration (.mpcm/providers.yaml unless MPCM_CONFIG is set).")
+					fmt.Fprintln(out, "Default: yaml, using .mpcm/tasks.yaml in the current directory.")
 					fmt.Fprintln(out, "Commands: info; check (self-check); provider-specific commands. Run mpcm provider task NAME --help.")
 				} else {
+					if kind == "storage" {
+						fmt.Fprintln(out, "Default: file, using .mpcm/ in the current directory.")
+					}
 					fmt.Fprintln(out, "Commands: info")
 				}
 				// 已连接的通用 info 仍显示后端提供的简要帮助。

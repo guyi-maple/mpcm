@@ -116,6 +116,7 @@ func TestLeaseRecoveryWorkflow(t *testing.T) {
 
 func TestYAMLTaskProviderWithCoordination(t *testing.T) {
 	dir := t.TempDir()
+	t.Chdir(dir)
 	tasks := filepath.Join(dir, "tasks.yaml")
 	repo := filepath.Join(dir, "coord.git")
 	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "config", "providers.yaml"))
@@ -160,6 +161,7 @@ func TestYAMLTaskProviderWithCoordination(t *testing.T) {
 
 func TestProviderConnectPromptsAndKeepsPreviousOnFailure(t *testing.T) {
 	dir := t.TempDir()
+	t.Chdir(dir)
 	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "config.yaml"))
 	service := testIterationCoordination(t)
 	target := filepath.Join(dir, "tasks.yaml")
@@ -196,13 +198,14 @@ func TestProviderConnectPromptsAndKeepsPreviousOnFailure(t *testing.T) {
 
 func TestProviderSpecificCommandsAndHelp(t *testing.T) {
 	dir := t.TempDir()
+	t.Chdir(dir)
 	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "config.yaml"))
 	run := func(args ...string) (int, string, string) {
 		var out, stderr bytes.Buffer
 		code := ExecuteWithService(args, strings.NewReader(""), &out, &stderr, core.Service{})
 		return code, out.String(), stderr.String()
 	}
-	if code, out, err := run("provider", "task", "info"); code != 0 || !strings.Contains(out, filepath.Join(dir, "tasks.yaml")) {
+	if code, out, err := run("provider", "task", "info"); code != 0 || !strings.Contains(out, filepath.Join(dir, ".mpcm", "tasks.yaml")) {
 		t.Fatalf("default provider info: %d %q %q", code, out, err)
 	}
 	if code, out, err := run("provider", "task", "connect", "yaml", "--help"); code != 0 || !strings.Contains(out, "path") {
@@ -252,7 +255,8 @@ func TestConfiguredDesignReferences(t *testing.T) {
 		}
 		return out.String()
 	}
-	run("", 0, "provider", "task", "connect", "yaml", "--path", filepath.Join(dir, "tasks.yaml"))
+	tasksPath := filepath.Join(dir, "tasks.yaml")
+	run("", 0, "provider", "task", "connect", "yaml", "--path", tasksPath)
 	run("", 0, "provider", "coordination", "connect", "git", "--path", repo)
 	storageDir := filepath.Join(dir, "custom-storage")
 	run("", 0, "provider", "storage", "connect", "file", "--path", storageDir)
@@ -286,9 +290,30 @@ func TestConfiguredDesignReferences(t *testing.T) {
 		}
 	}
 	other := filepath.Join(dir, "other-storage")
+	if err := os.Mkdir(other, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// 存储目录里的同名文件不能影响 CLI 的连接配置。
+	otherConfig := filepath.Join(other, "providers.yaml")
+	otherContents := []byte("unrelated: [")
+	if err := os.WriteFile(otherConfig, otherContents, 0600); err != nil {
+		t.Fatal(err)
+	}
 	run("", 0, "provider", "storage", "connect", "file", "--path", other)
+	if got := run("", 0, "provider", "storage", "info"); !strings.Contains(got, other) {
+		t.Fatal(got)
+	}
+	if got := run("", 0, "provider", "task", "info"); !strings.Contains(got, tasksPath) {
+		t.Fatal(got)
+	}
+	if got := run("", 0, "provider", "coordination", "info"); !strings.Contains(got, repo) {
+		t.Fatal(got)
+	}
 	run("", 1, "design", "get")
 	run("", 0, "provider", "storage", "connect", "file", "--path", storageDir)
+	if got, err := os.ReadFile(otherConfig); err != nil || !bytes.Equal(got, otherContents) {
+		t.Fatalf("storage directory config changed: %q, %v", got, err)
+	}
 	if got := run("", 0, "task", "context", "1"); !strings.Contains(got, "API details") {
 		t.Fatal(got)
 	}
@@ -296,6 +321,7 @@ func TestConfiguredDesignReferences(t *testing.T) {
 
 func TestIterationDesignSelection(t *testing.T) {
 	dir := t.TempDir()
+	t.Chdir(dir)
 	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "providers.yaml"))
 	service := testIterationCoordination(t)
 	run := func(input string, want int, args ...string) string {
@@ -318,6 +344,7 @@ func TestIterationDesignSelection(t *testing.T) {
 
 func TestCreateRequiresIterationAndAssociatesTask(t *testing.T) {
 	dir := t.TempDir()
+	t.Chdir(dir)
 	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "config.yaml"))
 	service := testIterationCoordination(t)
 	var out, stderr bytes.Buffer
@@ -347,6 +374,7 @@ func TestCreateRequiresIterationAndAssociatesTask(t *testing.T) {
 
 func TestCurrentIterationPersistsForTaskCreation(t *testing.T) {
 	dir := t.TempDir()
+	t.Chdir(dir)
 	t.Setenv("MPCM_CONFIG", filepath.Join(dir, "providers.yaml"))
 	service := testIterationCoordination(t)
 	run := func(want int, args ...string) string {

@@ -22,7 +22,8 @@ func TestDefaultProviders(t *testing.T) {
 	}
 	t.Chdir(repo)
 	configPath := filepath.Join("..", "state", "providers.yaml")
-	taskPath := filepath.Join(dir, "state", "tasks.yaml")
+	dataDir := filepath.Join(repo, ".mpcm")
+	taskPath := filepath.Join(dataDir, "tasks.yaml")
 	t.Setenv("MPCM_CONFIG", configPath)
 	run := func(args ...string) string {
 		t.Helper()
@@ -40,6 +41,9 @@ func TestDefaultProviders(t *testing.T) {
 	if err := json.Unmarshal([]byte(run("provider", "task", "info", "--formt-json")), &info); err != nil || info["path"] != taskPath {
 		t.Fatalf("unexpected default task info: %v, %v", info, err)
 	}
+	if err := json.Unmarshal([]byte(run("provider", "storage", "info", "--formt-json")), &info); err != nil || info["path"] != ".mpcm" {
+		t.Fatalf("unexpected default storage info: %v, %v", info, err)
+	}
 	if got := run("provider", "task", "check"); !strings.Contains(got, "provider: yaml") {
 		t.Fatal(got)
 	}
@@ -52,6 +56,14 @@ func TestDefaultProviders(t *testing.T) {
 	run("iteration", "create", "i", "--name", "Iteration")
 	run("iteration", "current", "i")
 	run("task", "create", "--title", "Default YAML task")
+	for _, name := range []string{"tasks.yaml", "iterations.yaml", "iteration-tasks.yaml"} {
+		if _, err := os.Stat(filepath.Join(dataDir, name)); err != nil {
+			t.Fatalf("missing project data %s: %v", name, err)
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(configPath), name)); !os.IsNotExist(err) {
+			t.Fatalf("unexpected data beside config %s: %v", name, err)
+		}
+	}
 	if got := run("task", "list"); !strings.Contains(got, "Default YAML task") {
 		t.Fatal(got)
 	}
@@ -70,14 +82,23 @@ func TestDefaultProviders(t *testing.T) {
 	if strings.Contains(string(config), "coordination:") || strings.Contains(string(config), "task:") {
 		t.Fatalf("unexpected persistent selection: %s", config)
 	}
+	// 移动配置文件后，原有迭代和任务仍从项目数据目录读取。
+	newConfigPath := filepath.Join(dir, "moved-config.yaml")
+	if err := os.Rename(configPath, newConfigPath); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MPCM_CONFIG", newConfigPath)
+	if got := run("task", "list"); !strings.Contains(got, "Default YAML task") {
+		t.Fatal(got)
+	}
 	// 显式连接同一文件时，任务仍属于原来的迭代。
 	run("provider", "task", "connect", "yaml", "--path", taskPath)
 	if got := run("task", "list"); !strings.Contains(got, "Default YAML task") {
 		t.Fatal(got)
 	}
 	run("provider", "coordination", "connect", "git", "--formt-json")
-	status, err := exec.Command("git", "status", "--porcelain").Output()
+	status, err := exec.Command("git", "status", "--porcelain", "--", ".", ":(exclude).mpcm").Output()
 	if err != nil || len(status) != 0 {
-		t.Fatalf("worktree changed: %q %v", status, err)
+		t.Fatalf("unexpected worktree status: %q %v", status, err)
 	}
 }
